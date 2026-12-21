@@ -138,7 +138,8 @@ outputs:
 - InfluxDB and webhook outputs can keep polls on disk instead (`spool: {dir:
   ./data/spool, max_size_mb: 100}`): while the output is down, the polls that find its
   queue full are written to `<dir>/<output>.spool` and sent in order once it is back,
-  also after a restart. Above `max_size_mb` new polls are dropped. After a crash up to
+  also after a restart. The queue of a spooled output holds 8 polls (`buffer_size` is
+  not used); they and the batch being sent are lost on a restart. Above `max_size_mb` new polls are dropped. After a crash up to
   one second of polls may be sent twice (InfluxDB stores an identical row once).
 
 ### Devices
