@@ -37,6 +37,10 @@ const (
 	// a file, so it takes polls quickly and needs no buffer_size of its own.
 	spoolBuffer = 64
 
+	// spooledBufferSize is the output channel size in polls of an output with a spool,
+	// instead of buffer_size: what is queued in memory is lost on a restart.
+	spooledBufferSize = 8
+
 	// pathSeparator separates device and point in exclude_points ("device/point").
 	pathSeparator = "/"
 )
@@ -183,6 +187,9 @@ func createOutputs(
 		bufferSize := o.BufferSize
 		if bufferSize <= 0 {
 			bufferSize = defaultBufferSize
+		}
+		if sp != nil {
+			bufferSize = spooledBufferSize
 		}
 		routes = append(routes, outputRoute{
 			writer: w, devices: o.Devices, excludePoints: o.ExcludePoints, bufferSize: bufferSize,

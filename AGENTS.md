@@ -168,7 +168,9 @@ DeviceReader.Start ──data channel (unbuffered, one []DataPoint per poll)─�
   to the writer's queue while nothing is spooled and the queue has room, else appends it
   to `<dir>/<output>.spool` and hands the file over in order whenever the queue has
   room. It owns the file and the writer's input: `app` closes the spool's queue, the
-  spool closes the writer's input. What is left on disk at shutdown is sent after the
+  spool closes the writer's input. The writer's queue of a spooled output holds 8 polls
+  (`buffer_size` is not used), because what is queued in memory is lost on a restart;
+  so is the batch the writer is sending. What is left on disk at shutdown is sent after the
   next start.
 - **Writers own** their external resource (file, broker connection, InfluxDB client) and
   are the only code that writes to it. The channel returned by `Writer.Start` is closed
@@ -494,7 +496,9 @@ deadline (drain or hard).
 - `spool: {dir, max_size_mb}` on an InfluxDB or webhook output (validation rejects it on
   others and requires `dir`; the output name names the file and has no `/`). Those
   writers keep a batch through an outage, so their queue fills; with a spool the polls
-  that find it full go to disk instead of being dropped.
+  that find it full go to disk instead of being dropped. Their queue holds 8 polls
+  (`buffer_size` is not used), so an outage reaches the disk at once; what is queued in
+  memory, and the batch being sent, are lost on a restart.
 - File: one line per poll, a JSON array of points with their value as text and its Go
   kind (`f`, `i`, `u`, `b`, `s`), so int64, uint64, NaN and ±Inf keep their type. The
   read position is saved in `<file>.offset` at most once per second and on stop;
