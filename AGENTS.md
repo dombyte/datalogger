@@ -481,6 +481,9 @@ deadline (drain or hard).
 - Batching: a poll is sent at once unless further polls are queued; those join the same
   request, up to `max_batch` readings (default 1000; a larger poll is split). No timer:
   a single poll is never delayed.
+- A redirect is followed only when it keeps the method (307, 308); after a 301, 302 or
+  303 Go would send a GET without the body, so it counts as any other status (also for
+  InfluxDB writes).
 - Any 2xx is a success. Transport errors, 5xx and 429 are retried like InfluxDB:
   `max_retries` (default 3) at `retry_delay` (default 1 s; a longer `Retry-After`,
   seconds or a date, wins, at most 1 min), then the endpoint counts as unavailable (one
