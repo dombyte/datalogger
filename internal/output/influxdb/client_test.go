@@ -123,3 +123,23 @@ func TestWritesAcceptPartialWrites(t *testing.T) {
 	assert.False(t, r.URL.Query().Has("accept_partial"), "the server default accepts partial writes")
 	assert.Equal(t, "nanosecond", r.URL.Query().Get("precision"))
 }
+
+// Regression: a redirected write became a GET without the lines, and its 200 counted
+// as written.
+func TestRedirectedWriteFails(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/elsewhere" {
+			http.Redirect(w, r, "/elsewhere", http.StatusMovedPermanently)
+		}
+	}))
+	t.Cleanup(srv.Close)
+
+	client, err := influxdb.NewClient(influxdb.ConnSettings{
+		Address: srv.URL, Token: "t", Database: "d",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, client.Close()) })
+
+	assert.Error(t, client.Write(context.Background(), []byte("m value=1 1\n")))
+}

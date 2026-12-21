@@ -21,6 +21,9 @@ const (
 	// most servers close it themselves: a request that reuses a connection the server
 	// is closing fails, and Go does not resend a POST.
 	idleConnTimeout = 30 * time.Second
+
+	// maxRedirects is net/http's own limit, which a CheckRedirect replaces.
+	maxRedirects = 10
 )
 
 // Client writes line protocol to InfluxDB; *influxdb3.Client implements it.
@@ -57,14 +60,7 @@ func NewClient(s ConnSettings) (*influxdb3.Client, error) {
 		Database:     s.Database,
 		WriteTimeout: timeout,
 		WriteOptions: &options,
-	}
-	if s.Insecure {
-		// The library applies WriteTimeout only to a client it creates itself.
-		cfg.HTTPClient = &http.Client{Timeout: timeout, Transport: &http.Transport{
-			Proxy:           http.ProxyFromEnvironment,
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: s.Insecure},
-			IdleConnTimeout: idleConnTimeout,
-		}}
+		HTTPClient:   newHTTPClient(timeout, s.Insecure),
 	}
 
 	client, err := influxdb3.New(cfg)
@@ -72,4 +68,22 @@ func NewClient(s ConnSettings) (*influxdb3.Client, error) {
 		return nil, fmt.Errorf("influxdb: %w", err)
 	}
 	return client, nil
+}
+
+// newHTTPClient replaces the library's client, which follows every redirect.
+func newHTTPClient(timeout time.Duration, insecure bool) *http.Client {
+	//nolint:errcheck // the standard library sets it to a *http.Transport
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: insecure}
+	transport.IdleConnTimeout = idleConnTimeout
+	return &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: keepMethod}
+}
+
+// keepMethod follows a redirect only while the method stays (307, 308): after a 301,
+// 302 or 303 Go sends a GET without the lines, whose 200 would count as written.
+func keepMethod(req *http.Request, via []*http.Request) error {
+	if req.Method != via[0].Method || len(via) >= maxRedirects {
+		return http.ErrUseLastResponse
+	}
+	return nil
 }
