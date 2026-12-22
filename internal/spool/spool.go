@@ -53,6 +53,12 @@ type Deps struct {
 	Log      zerolog.Logger
 }
 
+// logFile is the spool file as appended to; *os.File implements it.
+type logFile interface {
+	io.WriteCloser
+	Truncate(size int64) error
+}
+
 // Spool is the store and forward of one output. Its goroutine is the only code that
 // uses the file; Backlog and Delivered may be read from any goroutine.
 type Spool struct {
@@ -60,7 +66,7 @@ type Spool struct {
 	clock    clock.Clock
 	logger   zerolog.Logger
 
-	file   *os.File      // appends
+	file   logFile       // appends
 	read   *os.File      // reads from offset on
 	reader *bufio.Reader // on read
 	size   int64         // bytes in the file
@@ -103,12 +109,12 @@ func (s *Spool) open() error {
 	if err := os.MkdirAll(filepath.Dir(s.settings.Path), dirPerm); err != nil {
 		return fmt.Errorf("spool: create directory: %w", err)
 	}
-	var err error
-	s.file, err = os.OpenFile(s.settings.Path, os.O_CREATE|os.O_RDWR|os.O_APPEND, filePerm)
+	file, err := os.OpenFile(s.settings.Path, os.O_CREATE|os.O_RDWR|os.O_APPEND, filePerm)
 	if err != nil {
 		return fmt.Errorf("spool: open %s: %w", s.settings.Path, err)
 	}
-	if s.size, err = completeLines(s.file); err != nil {
+	s.file = file
+	if s.size, err = completeLines(file); err != nil {
 		return err
 	}
 	s.read, err = os.Open(s.settings.Path)
@@ -261,7 +267,8 @@ func (s *Spool) append(points []datasource.DataPoint) {
 	if err == nil {
 		_, err = s.file.Write(line)
 		if err != nil {
-			err = fmt.Errorf("write: %w", err)
+			// Part of the line may be written; the next poll would be glued to it.
+			err = errors.Join(fmt.Errorf("write: %w", err), s.file.Truncate(s.size))
 		}
 	}
 	if err != nil {
@@ -368,10 +375,11 @@ func (s *Spool) close() {
 // closeFiles closes the open files.
 func (s *Spool) closeFiles() error {
 	var errs []error
-	for _, f := range []*os.File{s.file, s.read} {
-		if f != nil {
-			errs = append(errs, f.Close())
-		}
+	if s.file != nil {
+		errs = append(errs, s.file.Close())
+	}
+	if s.read != nil {
+		errs = append(errs, s.read.Close())
 	}
 	return errors.Join(errs...)
 }
