@@ -85,3 +85,35 @@ func TestStatusErrorDrainsBody(t *testing.T) {
 	assert.Equal(t, len(`{"error": "busy"}`), body.read)
 	assert.True(t, body.closed)
 }
+
+// Regression: gjson reads a cut-off document, so `{"v": 2` (of 23) was recorded as 2.
+func TestInvalidJSONFailsPoll(t *testing.T) {
+	t.Parallel()
+	for body, wantErr := range map[string]bool{
+		`{"v": 2`:                true,
+		`{"v": 2} trailing`:      true,
+		"\xef\xbb\xbf{\"v\": 2}": false, // a byte order mark is no damage
+	} {
+		r := bodyReader(t, &http.Response{
+			StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)),
+		})
+		_, err := r.poll(context.Background())
+		assert.Equal(t, wantErr, err != nil, "%q: %v", body, err)
+	}
+}
+
+// A ".." path reads JSON Lines: each line is checked on its own.
+func TestJSONLines(t *testing.T) {
+	t.Parallel()
+	for body, wantErr := range map[string]bool{
+		"{\"v\": 1}\r\n{\"v\": 2}\r\n": false,
+		"{\"v\": 1}\n{\"v\": 2":        true,
+	} {
+		r := bodyReader(t, &http.Response{
+			StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)),
+		})
+		r.settings.Points = []Point{{Name: "v", JSONPath: "..1.v", Scale: 1}}
+		_, err := r.poll(context.Background())
+		assert.Equal(t, wantErr, err != nil, "%q: %v", body, err)
+	}
+}

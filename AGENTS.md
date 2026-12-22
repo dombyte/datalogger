@@ -344,6 +344,9 @@ deadline (drain or hard).
   would deliver 0 or
   false, which looks like a reading. Such a point is warned about once, further failures
   are logged at debug, and an info line follows when it can be read again.
+- A JSON body that is not valid JSON (cut off, or `NaN`) fails the poll; a byte order
+  mark is ignored. gjson would read a cut-off number as a smaller one. A `json_path` that
+  starts with `..` reads JSON Lines: every line must be valid JSON.
 - One request per poll; points are parsed in order. A response from which no point can
   be extracted fails the poll (backoff, failure log), like a status error.
 - A request that cannot be built (bad URL, method) fails startup; an unreachable endpoint
