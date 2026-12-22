@@ -203,7 +203,8 @@ DeviceReader.Start ──data channel (unbuffered, one []DataPoint per poll)─�
   a reconnect on
   connection errors, detected by type: Modbus on `net.OpError`, EOF, closed connection,
   `ECONNRESET`, `EPIPE`, a connection that cannot be opened, and `EIO`, `ENXIO`,
-  `ENODEV`, `EBADF` (a serial port that went away); the next poll dials again. Timeouts
+  `ENODEV`, `EBADF` (a serial port that went away), and after a protocol error (logged at
+  debug: a frame may be left unread); the next poll dials again. Timeouts
   and Modbus exceptions keep a TCP connection (three timeouts in a row redial it); a serial port is reopened after a timeout
   (section 7); HTTP closes idle connections on every transport error (`net.Error`)
   and truncated bodies (status and parse errors do not). A reader never stops because of

@@ -378,3 +378,23 @@ func TestReaderReadsThroughBus(t *testing.T) {
 	require.Len(t, points, 1)
 	assert.InDelta(t, 42.0, points[0].Value, 0)
 }
+
+// Regression: after a frame with a bad length the rest of it stayed unread on the
+// connection and was taken for the answers to later requests.
+func TestBusReopensAfterProtocolError(t *testing.T) {
+	t.Parallel()
+	bus, opener, client := startBus(t)
+	opener.EXPECT().Open().Return(client, nil).Twice()
+	client.EXPECT().ReadSlave(uint8(1), modbus.HoldingRegisters, uint16(0), uint16(1)).
+		Return(nil, fmt.Errorf("slave 1: %w", lib.ErrProtocolError)).Once()
+	client.EXPECT().ReadSlave(uint8(1), modbus.HoldingRegisters, uint16(0), uint16(1)).
+		Return([]uint16{7}, nil).Once()
+	client.EXPECT().Close().Return(nil).Twice()
+
+	c, err := bus.Dialer(1).Dial(context.Background())
+	require.NoError(t, err)
+	_, err = c.Read(context.Background(), modbus.HoldingRegisters, 0, 1)
+	require.ErrorIs(t, err, lib.ErrProtocolError)
+	_, err = c.Read(context.Background(), modbus.HoldingRegisters, 0, 1)
+	require.NoError(t, err)
+}

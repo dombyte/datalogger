@@ -169,8 +169,10 @@ func (b *Bus) afterRead(err error) {
 	case isConnectionError(err):
 		b.logger.Warn().Err(err).Msg("Modbus connection lost, reopening on the next request")
 		b.disconnect()
-	case b.serial && leavesAnswerOnLine(err):
-		b.logger.Debug().Err(err).Msg("Reopening serial port to discard a late answer")
+	// A protocol error may leave the rest of a frame unread; the library also returns
+	// it for one bad register, so it is not worth a warning on every poll.
+	case errors.Is(err, modbus.ErrProtocolError), b.serial && leavesAnswerOnLine(err):
+		b.logger.Debug().Err(err).Msg("Reopening Modbus connection to discard what is unread")
 		b.disconnect()
 		b.resync = true
 	case errors.Is(err, modbus.ErrRequestTimedOut):
