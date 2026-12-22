@@ -31,6 +31,10 @@ const (
 	// a server that is back is noticed within a minute.
 	maxRetryAfter = time.Minute
 
+	// maxBatchBytes writes a batch before it is full: InfluxDB refuses a request body
+	// above 10 MB (its default), and a refused batch is dropped.
+	maxBatchBytes = 8 << 20
+
 	// backoffFactor doubles the wait between attempts while the server is unavailable.
 	backoffFactor = 2
 )
@@ -172,7 +176,7 @@ func (w *Writer) addAll(ctx context.Context, points []datasource.DataPoint) {
 			w.appendLine(row)
 		}
 	}
-	if w.lines >= w.settings.BatchSize {
+	if w.lines >= w.settings.BatchSize || len(w.batch) >= maxBatchBytes {
 		w.flush(ctx)
 	}
 }
