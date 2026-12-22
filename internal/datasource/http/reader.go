@@ -3,6 +3,7 @@
 package http
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -10,10 +11,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
+	"github.com/tidwall/gjson"
 
 	"github.com/dombyte/datalogger/internal/clock"
 	"github.com/dombyte/datalogger/internal/datasource"
@@ -240,8 +243,9 @@ func (r *Reader) poll(ctx context.Context) ([]datasource.DataPoint, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read body: %w", err)
 	}
-	if len(body) > maxBodySize {
-		return nil, fmt.Errorf("response larger than %d bytes", maxBodySize)
+	body, err = r.checkBody(body)
+	if err != nil {
+		return nil, err
 	}
 
 	points := r.parsePoints(body, r.clock.Now().UTC())
@@ -251,6 +255,34 @@ func (r *Reader) poll(ctx context.Context) ([]datasource.DataPoint, error) {
 		return nil, errNoPoints
 	}
 	return points, nil
+}
+
+// checkBody rejects a body that is too large or broken JSON and returns it without a
+// byte order mark: gjson reads what it can of a broken document, so a cut-off number is
+// a reading. A path that starts with ".." reads JSON Lines, one document per line.
+func (r *Reader) checkBody(body []byte) ([]byte, error) {
+	if len(body) > maxBodySize {
+		return nil, fmt.Errorf("response larger than %d bytes", maxBodySize)
+	}
+	if r.settings.ResponseType != "json" {
+		return body, nil
+	}
+	body = bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))
+	docs := [][]byte{body}
+	if slices.ContainsFunc(r.settings.Points, readsLines) {
+		docs = bytes.Split(bytes.TrimSpace(body), []byte("\n"))
+	}
+	for _, doc := range docs {
+		if !gjson.ValidBytes(doc) {
+			return nil, errors.New("response is not valid JSON")
+		}
+	}
+	return body, nil
+}
+
+// readsLines reports whether the point reads a body as JSON Lines.
+func readsLines(p Point) bool {
+	return strings.HasPrefix(p.JSONPath, "..")
 }
 
 // newRequest builds the configured request.
