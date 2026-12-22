@@ -362,7 +362,8 @@ deadline (drain or hard).
   then debug, info when the type matches again. After a restart the server may hold
   another type; that line is rejected and logged as a partial write.
 - Batching: a full `batch_size` of lines (default 10000) is written at once, a partial batch every
-  `batch_timeout` (default 1 s). Retries only for network errors, 5xx and 429:
+  `batch_timeout` (default 1 s), and at 8 MB of line protocol (the server refuses bodies
+  above 10 MB). Retries only for network errors, 5xx and 429:
   `max_retries` (default 3) at `retry_delay` (default 1 s, each logged as a warning);
   then the server counts as unavailable (one error log), the batch is kept and retried
   with the wait doubling up to 1 min, at debug, until it is written (info). A longer
