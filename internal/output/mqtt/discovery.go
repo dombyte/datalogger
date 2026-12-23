@@ -52,6 +52,13 @@ func (w *Writer) discover(ctx context.Context, points []datasource.DataPoint) {
 			continue
 		}
 		topic, body := w.discoveryMessage(dp)
+		if first, ok := w.discovery[topic]; ok && first != key {
+			w.logger.Warn().Str("device", key.device).Str("point", key.point).
+				Str("other_device", first.device).Str("other_point", first.point).
+				Msg("Two points have the same Home Assistant ID, one replaces the other")
+		} else {
+			w.discovery[topic] = key
+		}
 		_, err := w.session.Publish(ctx, &paho.Publish{
 			Topic: topic, Payload: body, QoS: 1, Retain: true,
 		})

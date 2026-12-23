@@ -85,7 +85,8 @@ type Writer struct {
 	dropped  int
 	topics   map[topicKey]string // topic of every point published so far
 
-	announced map[topicKey]bool // points whose discovery config this session published
+	announced map[topicKey]bool   // points whose discovery config this session published
+	discovery map[string]topicKey // the point that first used each discovery topic
 }
 
 // topicKey identifies the topic of a point.
@@ -113,6 +114,7 @@ func New(d Deps) (*Writer, error) {
 		topics:   make(map[topicKey]string),
 
 		announced: make(map[topicKey]bool),
+		discovery: make(map[string]topicKey),
 	}, nil
 }
 
