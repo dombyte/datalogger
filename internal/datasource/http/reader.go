@@ -129,10 +129,23 @@ func checkSettings(s Settings) error {
 	if s.PollInterval <= 0 || len(s.Points) == 0 {
 		return errors.New("poll interval and points are required")
 	}
+	if err := checkAddress(s.Address); err != nil {
+		return err
+	}
 	for _, p := range s.Points {
 		if !validType(p.Type) {
 			return fmt.Errorf("point %s: unknown type %q", p.Name, p.Type)
 		}
+	}
+	return nil
+}
+
+// checkAddress checks for an http(s) URL with a host. The address is not shown in the
+// error: it may hold a token.
+func checkAddress(address string) error {
+	u, err := url.Parse(address)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("address must be an http:// or https:// URL with a host")
 	}
 	return nil
 }

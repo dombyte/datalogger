@@ -102,6 +102,21 @@ func TestInvalidJSONFailsPoll(t *testing.T) {
 	}
 }
 
+// Regression: an address without a scheme passed the check and failed every poll.
+func TestNewRejectsAddressWithoutSchemeOrHost(t *testing.T) {
+	t.Parallel()
+	for _, address := range []string{"192.168.1.5/api", "device:80", "ftp://device", "http://"} {
+		_, err := New(Deps{
+			Settings: Settings{
+				Name: "meter", PollInterval: time.Second, Address: address, Method: "GET",
+				ResponseType: "json", Points: []Point{{Name: "v", JSONPath: "v", Scale: 1}},
+			},
+			Client: stubClient{}, Clock: clocktest.NewFake(time.Time{}), Log: zerolog.Nop(),
+		})
+		assert.ErrorIs(t, err, ErrInvalidSettings, address)
+	}
+}
+
 // A ".." path reads JSON Lines: each line is checked on its own.
 func TestJSONLines(t *testing.T) {
 	t.Parallel()
