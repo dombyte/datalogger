@@ -76,6 +76,18 @@ func validateModbusPoints(points []Point) error {
 		}
 		functionCode = p.FunctionCode
 	}
+	return validateTable(points, functionCode)
+}
+
+// validateTable checks every point against the data table of the device: a point
+// without function_code reads it too.
+func validateTable(points []Point, functionCode uint8) error {
+	for i, p := range points {
+		p.FunctionCode = functionCode
+		if err := validateFunctionCode(p); err != nil {
+			return fmt.Errorf("points[%d] %s: %w", i, p.Name, err)
+		}
+	}
 	return nil
 }
 
