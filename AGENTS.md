@@ -191,8 +191,8 @@ DeviceReader.Start ──data channel (unbuffered, one []DataPoint per poll)─�
    bound) ends the process with exit 1. **Connecting is not construction:** readers connect on their first poll, so a
    device that is down at startup does not stop the others and recovers on its own.
 3. `main` binds the status socket (`-status-socket`, default `/tmp/datalogger.sock`,
-   `""` = off; a socket left by a crash is removed, any other file there fails startup
-   with exit 1) and serves `App.Status` on it until `run` returns (then the socket file
+   `""` = off; a socket left by a crash is removed; a socket a running instance answers
+   on, or any other file there, fails startup with exit 1) and serves `App.Status` on it until `run` returns (then the socket file
    is removed). `app.Run` starts the writers, then one `modbus.Bus` per Modbus connection, then the readers
    with one router each. Each reader polls at once, then every `poll_interval`.
 

@@ -108,3 +108,15 @@ func TestQueryTimesOut(t *testing.T) {
 	_, err = status.Query(path, 50*time.Millisecond)
 	assert.ErrorContains(t, err, "status: read answer")
 }
+
+// Regression: a second instance removed the socket of a running one.
+func TestListenRefusesASocketInUse(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "s.sock")
+	first, err := status.Listen(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, first.Close()) })
+
+	_, err = status.Listen(path)
+	assert.ErrorContains(t, err, "in use")
+}
