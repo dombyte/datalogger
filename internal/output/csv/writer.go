@@ -90,6 +90,9 @@ func New(d Deps) (*Writer, error) {
 	if err := w.open(); err != nil {
 		return nil, err
 	}
+	if d.Settings.MaxAge > 0 && d.Settings.MaxBackups == 0 {
+		w.logger.Warn().Msg("max_backups is 0: every rotated file is deleted")
+	}
 	return w, nil
 }
 
