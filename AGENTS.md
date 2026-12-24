@@ -83,6 +83,7 @@ internal/datasource/     DataPoint type, DeviceReader interface
                          Bus: one connection (TCP device or shared serial port)
   http/                  HTTP reader: GET/POST, headers/body, JSON (gjson) / text
 internal/transform/      point expressions (expr-lang): compile at startup, Apply per poll
+internal/httpreq/        outgoing HTTP requests: headers, URLs without secrets, redirects
 internal/output/         Writer interface
   retry/                 retries of a batch until the endpoint accepts it
   csv/                   CSV writer: buffered rows, rotation by max_age, backup cleanup
@@ -115,14 +116,15 @@ app               → clock, config, spool, status, datasource{,/modbus,/http},
 transform         → datasource, expr-lang/expr
 datasource/poll   → clock, datasource, zerolog
 datasource/modbus → clock, datasource{,/poll}, simonvetter/modbus
-datasource/http   → clock, datasource{,/poll}, gjson
+datasource/http   → clock, datasource{,/poll}, gjson, httpreq
 output            → datasource
 output/csv        → clock, datasource
 output/retry      → clock, zerolog
-output/influxdb   → clock, datasource, output/retry, influxdb3-go
+output/influxdb   → clock, datasource, output/retry, influxdb3-go, httpreq
 output/mqtt       → clock, datasource, paho.golang
 output/api        → clock, datasource
-output/webhook    → clock, datasource, output/retry
+output/webhook    → clock, datasource, output/retry, httpreq
+httpreq           → stdlib only
 config            → viper
 status            → zerolog
 spool             → clock, datasource, zerolog
