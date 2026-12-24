@@ -84,6 +84,7 @@ internal/datasource/     DataPoint type, DeviceReader interface
   http/                  HTTP reader: GET/POST, headers/body, JSON (gjson) / text
 internal/transform/      point expressions (expr-lang): compile at startup, Apply per poll
 internal/output/         Writer interface
+  retry/                 retries of a batch until the endpoint accepts it
   csv/                   CSV writer: buffered rows, rotation by max_age, backup cleanup
   influxdb/              InfluxDB 3 writer: batching, retries, v3 write API
   mqtt/                  MQTT v5 writer (paho.golang): one topic per point, JSON payload
@@ -117,10 +118,11 @@ datasource/modbus → clock, datasource{,/poll}, simonvetter/modbus
 datasource/http   → clock, datasource{,/poll}, gjson
 output            → datasource
 output/csv        → clock, datasource
-output/influxdb   → clock, datasource, influxdb3-go
+output/retry      → clock, zerolog
+output/influxdb   → clock, datasource, output/retry, influxdb3-go
 output/mqtt       → clock, datasource, paho.golang
 output/api        → clock, datasource
-output/webhook    → clock, datasource
+output/webhook    → clock, datasource, output/retry
 config            → viper
 status            → zerolog
 spool             → clock, datasource, zerolog
@@ -688,7 +690,9 @@ deadline (drain or hard).
   types; it creates them through `Create*` factories that switch on the config type and
   return a typed error for an unknown one.
 - **Required dependencies:** all dependencies are required. `New(Deps)` validates them
-  once and returns `ErrMissingDependency` naming every missing field. No optional
+  once and returns `ErrMissingDependency` naming every missing field.
+  The exceptions are `poll.Loop` and `retry.Retrier`: struct literals that an already
+  validated reader or writer fills completely. No optional
   components behind `if x != nil`; a feature that can be switched off is a separate
   component. Missing **data** (no reading yet) is normal and returns an explicit answer.
 - **Functional options** (MAY) only for optional *settings* with a default, and only from

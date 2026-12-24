@@ -19,6 +19,7 @@ import (
 
 	"github.com/dombyte/datalogger/internal/clock"
 	"github.com/dombyte/datalogger/internal/datasource"
+	"github.com/dombyte/datalogger/internal/output/retry"
 )
 
 // Defaults for settings that are empty or 0.
@@ -36,13 +37,6 @@ const (
 
 	// maxErrorBody is the part of an error response shown in the error message.
 	maxErrorBody = 256
-
-	// maxRetryAfter bounds the wait between attempts, also one a Retry-After asks for:
-	// an endpoint that is back is noticed within a minute.
-	maxRetryAfter = time.Minute
-
-	// backoffFactor doubles the wait between attempts while the endpoint is unavailable.
-	backoffFactor = 2
 )
 
 var (
@@ -80,8 +74,7 @@ type Writer struct {
 	clock    clock.Clock
 	logger   zerolog.Logger
 	failed   bool // the previous batch failed
-
-	unavailable bool // the batch failed MaxRetries retries and is still retried
+	retrier  retry.Retrier
 
 	// The JSON array of the batch: "[" and the readings so far, without the closing "]";
 	// reused by every batch, so encoding a reading allocates nothing.
@@ -135,6 +128,15 @@ func New(d Deps) (*Writer, error) {
 		logger:   d.Log.With().Str("component", "webhook").Str("output", s.Name).Logger(),
 	}
 	w.enc = json.NewEncoder(&w.body)
+	w.retrier = retry.Retrier{
+		MaxRetries: s.MaxRetries, Delay: s.RetryDelay, Clock: d.Clock, Log: w.logger,
+		Messages: retry.Messages{
+			Retrying:    "Retrying webhook request",
+			Unavailable: "Webhook unavailable, keeping the batch and retrying until it is accepted",
+			Available:   "Webhook available again, batch sent",
+		},
+		Retryable: retryable, RetryAfter: retryAfter,
+	}
 	return w, nil
 }
 
@@ -263,7 +265,8 @@ func (w *Writer) flush(ctx context.Context) {
 	// (an early answer), while body already takes the next batch.
 	// One key per batch, the same on every retry: an endpoint that stored a batch whose
 	// answer was lost can recognise the retry.
-	err := w.sendUntilDone(ctx, batch{body: bytes.Clone(w.body.Bytes()), key: rand.Text()})
+	b := batch{body: bytes.Clone(w.body.Bytes()), key: rand.Text()}
+	err := w.retrier.Do(ctx, func(ctx context.Context) error { return w.send(ctx, b) })
 	switch {
 	case err != nil:
 		log.Error().Err(err).Msg("Dropping batch after failed requests")
@@ -280,53 +283,6 @@ func (w *Writer) flush(ctx context.Context) {
 type batch struct {
 	body []byte // the JSON array of the readings
 	key  string // sent as Idempotency-Key, the same on every retry
-}
-
-// sendUntilDone sends the batch until it is accepted, fails
-// with an answer a retry cannot fix, or ctx ends. The first MaxRetries retries wait
-// RetryDelay; then the endpoint counts as unavailable: that is logged once, the batch
-// is kept and the wait doubles up to maxRetryAfter. Meanwhile the input fills and the
-// router drops (or spools) new polls. The InfluxDB writer retries the same way.
-func (w *Writer) sendUntilDone(ctx context.Context, b batch) error {
-	for attempt := 1; ; attempt++ {
-		err := w.send(ctx, b)
-		if err == nil {
-			w.available(attempt)
-			return nil
-		}
-		if !retryable(err) {
-			return fmt.Errorf("not retried: %w", err)
-		}
-		delay := w.retryDelay(attempt, err)
-		w.logRetry(attempt, delay, err)
-		if !clock.Sleep(ctx, w.clock, delay) {
-			return fmt.Errorf("cancelled while retrying: %w", err)
-		}
-	}
-}
-
-// logRetry logs a failed attempt: a warning per retry at RetryDelay, one error when
-// the endpoint counts as unavailable, then debug until the batch is accepted.
-func (w *Writer) logRetry(attempt int, delay time.Duration, err error) {
-	event := w.logger.Debug()
-	msg := "Retrying webhook request"
-	switch {
-	case attempt <= w.settings.MaxRetries:
-		event = w.logger.Warn()
-	case !w.unavailable:
-		w.unavailable = true
-		event = w.logger.Error()
-		msg = "Webhook unavailable, keeping the batch and retrying until it is accepted"
-	}
-	event.Int("attempt", attempt+1).Stringer("retry_in", delay).Err(err).Msg(msg)
-}
-
-// available logs at info when the endpoint is back after it counted as unavailable.
-func (w *Writer) available(attempts int) {
-	if w.unavailable {
-		w.unavailable = false
-		w.logger.Info().Int("attempts", attempts).Msg("Webhook available again, batch sent")
-	}
 }
 
 // send sends one request with the batch; any 2xx status is a success.
@@ -383,35 +339,27 @@ func (e *statusError) Error() string {
 	return fmt.Sprintf("HTTP status %d: %s", e.code, e.body)
 }
 
-// retryDelay returns the wait before the next attempt: RetryDelay for the first
-// MaxRetries retries, then doubled per attempt up to maxRetryAfter; the Retry-After of
-// the answer (at most maxRetryAfter) wins if it is longer: retrying earlier only adds
-// load to a server that is busy.
-func (w *Writer) retryDelay(attempt int, err error) time.Duration {
-	delay := w.settings.RetryDelay
-	for i := w.settings.MaxRetries; i < attempt && delay < maxRetryAfter; i++ {
-		delay *= backoffFactor
-	}
-	delay = max(w.settings.RetryDelay, min(delay, maxRetryAfter))
+// retryAfter returns the Retry-After of the answer, 0 without one.
+func retryAfter(err error) time.Duration {
 	var statusErr *statusError
 	if !errors.As(err, &statusErr) {
-		return delay
+		return 0
 	}
-	return max(delay, statusErr.retryAfter)
+	return statusErr.retryAfter
 }
 
 // parseRetryAfter returns the wait of a Retry-After header (seconds or an HTTP date),
-// at most maxRetryAfter; 0 when it is missing or invalid.
+// at most retry.MaxWait; 0 when it is missing or invalid.
 func parseRetryAfter(value string, now time.Time) time.Duration {
 	if value == "" {
 		return 0
 	}
 	if seconds, err := strconv.Atoi(strings.TrimSpace(value)); err == nil {
 		// Capped before the conversion, which would overflow for huge values.
-		return time.Duration(min(max(seconds, 0), int(maxRetryAfter/time.Second))) * time.Second
+		return time.Duration(min(max(seconds, 0), int(retry.MaxWait/time.Second))) * time.Second
 	}
 	if at, err := http.ParseTime(value); err == nil {
-		return min(max(at.Sub(now), 0), maxRetryAfter)
+		return min(max(at.Sub(now), 0), retry.MaxWait)
 	}
 	return 0
 }

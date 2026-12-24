@@ -16,6 +16,7 @@ import (
 
 	"github.com/dombyte/datalogger/internal/clock"
 	"github.com/dombyte/datalogger/internal/datasource"
+	"github.com/dombyte/datalogger/internal/output/retry"
 )
 
 // Defaults for settings that are 0.
@@ -27,16 +28,9 @@ const (
 )
 
 const (
-	// maxRetryAfter bounds the wait between attempts, also one a Retry-After asks for:
-	// a server that is back is noticed within a minute.
-	maxRetryAfter = time.Minute
-
 	// maxBatchBytes writes a batch before it is full: InfluxDB refuses a request body
 	// above 10 MB (its default), and a refused batch is dropped.
 	maxBatchBytes = 8 << 20
-
-	// backoffFactor doubles the wait between attempts while the server is unavailable.
-	backoffFactor = 2
 )
 
 // ErrMissingDependency is returned by New when a required dependency is missing.
@@ -75,8 +69,7 @@ type Writer struct {
 	columns map[column]*columnType
 	failed  bool // the previous batch failed
 	partial bool // the server rejected lines of the previous batch
-
-	unavailable bool // the batch failed MaxRetries retries and is still retried
+	retrier retry.Retrier
 }
 
 // column is a field column of a device's table: one point.
@@ -109,13 +102,23 @@ func New(d Deps) (*Writer, error) {
 	s.MaxRetries = orDefault(s.MaxRetries, DefaultMaxRetries)
 	s.RetryDelay = orDefault(s.RetryDelay, DefaultRetryDelay)
 
-	return &Writer{
+	w := &Writer{
 		settings: s,
 		client:   d.Client,
 		clock:    d.Clock,
 		logger:   d.Log.With().Str("component", "influxdb").Str("output", s.Name).Logger(),
 		columns:  make(map[column]*columnType),
-	}, nil
+	}
+	w.retrier = retry.Retrier{
+		MaxRetries: s.MaxRetries, Delay: s.RetryDelay, Clock: d.Clock, Log: w.logger,
+		Messages: retry.Messages{
+			Retrying:    "Retrying batch write",
+			Unavailable: "InfluxDB unavailable, keeping the batch and retrying until it is written",
+			Available:   "InfluxDB available again, batch written",
+		},
+		Retryable: retryable, RetryAfter: retryAfter,
+	}
+	return w, nil
 }
 
 // orDefault returns def for values <= 0.
@@ -311,7 +314,7 @@ func (w *Writer) flush(ctx context.Context) {
 	defer func() { w.batch, w.lines = w.batch[:0], 0 }()
 
 	log := w.logger.With().Int("lines", w.lines).Logger()
-	err := w.writeUntilDone(ctx)
+	err := w.retrier.Do(ctx, w.write)
 	var partialErr *influxdb3.PartialWriteError
 	if errors.As(err, &partialErr) {
 		w.logRejected(log, partialErr)
@@ -348,71 +351,20 @@ func (w *Writer) logRejected(log zerolog.Logger, err *influxdb3.PartialWriteErro
 		Msg("InfluxDB rejected lines of the batch, stored the rest")
 }
 
-// writeUntilDone writes the batch until it is written, fails with an error a retry
-// cannot fix, or ctx ends. The first MaxRetries retries wait RetryDelay; then the
-// server counts as unavailable: that is logged once, the batch is kept and the wait
-// doubles up to maxRetryAfter. Meanwhile the input fills and the router drops (or
-// spools) new polls, so an outage costs the newest polls, not every batch.
-func (w *Writer) writeUntilDone(ctx context.Context) error {
-	for attempt := 1; ; attempt++ {
-		err := w.client.Write(ctx, w.batch, influxdb3.WithPrecision(influxdb3.Nanosecond))
-		if err == nil {
-			w.available(attempt)
-			return nil
-		}
-		if !retryable(err) {
-			return fmt.Errorf("not retried: %w", err)
-		}
-		delay := w.retryDelay(attempt, err)
-		w.logRetry(attempt, delay, err)
-		if !clock.Sleep(ctx, w.clock, delay) {
-			return fmt.Errorf("cancelled while retrying: %w", err)
-		}
-	}
+// write sends the batch once.
+func (w *Writer) write(ctx context.Context) error {
+	return w.client.Write(ctx, w.batch, influxdb3.WithPrecision(influxdb3.Nanosecond))
 }
 
-// logRetry logs a failed attempt: a warning per retry at RetryDelay, one error when
-// the server counts as unavailable, then debug until the batch is written.
-func (w *Writer) logRetry(attempt int, delay time.Duration, err error) {
-	event := w.logger.Debug()
-	msg := "Retrying batch write"
-	switch {
-	case attempt <= w.settings.MaxRetries:
-		event = w.logger.Warn()
-	case !w.unavailable:
-		w.unavailable = true
-		event = w.logger.Error()
-		msg = "InfluxDB unavailable, keeping the batch and retrying until it is written"
-	}
-	event.Int("attempt", attempt+1).Stringer("retry_in", delay).Err(err).Msg(msg)
-}
-
-// available logs at info when the server is back after it counted as unavailable.
-func (w *Writer) available(attempts int) {
-	if w.unavailable {
-		w.unavailable = false
-		w.logger.Info().Int("attempts", attempts).Msg("InfluxDB available again, batch written")
-	}
-}
-
-// retryDelay returns the wait before the next attempt: RetryDelay for the first
-// MaxRetries retries, then doubled per attempt up to maxRetryAfter; a longer
-// Retry-After of a 429 or 503 answer (at most maxRetryAfter) wins: retrying earlier
-// only adds load to a server that is busy. The webhook writer waits the same way.
-func (w *Writer) retryDelay(attempt int, err error) time.Duration {
-	delay := w.settings.RetryDelay
-	for i := w.settings.MaxRetries; i < attempt && delay < maxRetryAfter; i++ {
-		delay *= backoffFactor
-	}
-	delay = max(w.settings.RetryDelay, min(delay, maxRetryAfter))
-
+// retryAfter returns the Retry-After of a 429 or 503 answer, 0 without one.
+func retryAfter(err error) time.Duration {
 	var serverErr *influxdb3.ServerError
 	if !errors.As(err, &serverErr) {
-		return delay
+		return 0
 	}
 	// Capped before the conversion, which would overflow for huge values.
-	seconds := min(max(serverErr.RetryAfter, 0), int(maxRetryAfter/time.Second))
-	return max(delay, time.Duration(seconds)*time.Second)
+	seconds := min(max(serverErr.RetryAfter, 0), int(retry.MaxWait/time.Second))
+	return time.Duration(seconds) * time.Second
 }
 
 // retryable reports whether a write may succeed when repeated: network errors, server
