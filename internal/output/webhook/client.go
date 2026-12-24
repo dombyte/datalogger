@@ -4,6 +4,8 @@ import (
 	"crypto/tls"
 	"net/http"
 	"time"
+
+	"github.com/dombyte/datalogger/internal/httpreq"
 )
 
 const (
@@ -34,6 +36,7 @@ func NewClient(timeout time.Duration, insecure bool) *http.Client {
 			TLSClientConfig: &tls.Config{InsecureSkipVerify: insecure},
 			IdleConnTimeout: idleConnTimeout,
 		},
-		Timeout: timeout,
+		Timeout:       timeout,
+		CheckRedirect: httpreq.KeepMethod,
 	}
 }

@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/InfluxCommunity/influxdb3-go/v2/influxdb3"
+
+	"github.com/dombyte/datalogger/internal/httpreq"
 )
 
 const (
@@ -57,14 +59,7 @@ func NewClient(s ConnSettings) (*influxdb3.Client, error) {
 		Database:     s.Database,
 		WriteTimeout: timeout,
 		WriteOptions: &options,
-	}
-	if s.Insecure {
-		// The library applies WriteTimeout only to a client it creates itself.
-		cfg.HTTPClient = &http.Client{Timeout: timeout, Transport: &http.Transport{
-			Proxy:           http.ProxyFromEnvironment,
-			TLSClientConfig: &tls.Config{InsecureSkipVerify: s.Insecure},
-			IdleConnTimeout: idleConnTimeout,
-		}}
+		HTTPClient:   newHTTPClient(timeout, s.Insecure),
 	}
 
 	client, err := influxdb3.New(cfg)
@@ -72,4 +67,13 @@ func NewClient(s ConnSettings) (*influxdb3.Client, error) {
 		return nil, fmt.Errorf("influxdb: %w", err)
 	}
 	return client, nil
+}
+
+// newHTTPClient replaces the library's client, which follows every redirect.
+func newHTTPClient(timeout time.Duration, insecure bool) *http.Client {
+	//nolint:errcheck // the standard library sets it to a *http.Transport
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: insecure}
+	transport.IdleConnTimeout = idleConnTimeout
+	return &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: httpreq.KeepMethod}
 }

@@ -78,11 +78,14 @@ internal/clock/          Clock interface (Now, tickers, After) + Sleep; clocktes
 internal/status/         status snapshot, health rule, Unix socket server and client
 internal/spool/          store and forward of an output: polls on disk while it is down
 internal/datasource/     DataPoint type, DeviceReader interface
+  poll/                  poll loop of the readers: send, backoff, failure log
   modbus/                Modbus TCP/RTU reader: direct + range mode, chunking, reconnect;
                          Bus: one connection (TCP device or shared serial port)
   http/                  HTTP reader: GET/POST, headers/body, JSON (gjson) / text
 internal/transform/      point expressions (expr-lang): compile at startup, Apply per poll
+internal/httpreq/        outgoing HTTP requests: headers, URLs without secrets, redirects
 internal/output/         Writer interface
+  retry/                 retries of a batch until the endpoint accepts it
   csv/                   CSV writer: buffered rows, rotation by max_age, backup cleanup
   influxdb/              InfluxDB 3 writer: batching, retries, v3 write API
   mqtt/                  MQTT v5 writer (paho.golang): one topic per point, JSON payload
@@ -111,14 +114,17 @@ cmd/datalogger    → app, clock, config, status
 app               → clock, config, spool, status, datasource{,/modbus,/http},
                     output{,/csv,/influxdb,/mqtt,/api,/webhook}, transform
 transform         → datasource, expr-lang/expr
-datasource/modbus → clock, datasource, simonvetter/modbus
-datasource/http   → clock, datasource, gjson
+datasource/poll   → clock, datasource, zerolog
+datasource/modbus → clock, datasource{,/poll}, simonvetter/modbus
+datasource/http   → clock, datasource{,/poll}, gjson, httpreq
 output            → datasource
 output/csv        → clock, datasource
-output/influxdb   → clock, datasource, influxdb3-go
+output/retry      → clock, zerolog
+output/influxdb   → clock, datasource, output/retry, influxdb3-go, httpreq
 output/mqtt       → clock, datasource, paho.golang
 output/api        → clock, datasource
-output/webhook    → clock, datasource
+output/webhook    → clock, datasource, output/retry, httpreq
+httpreq           → stdlib only
 config            → viper
 status            → zerolog
 spool             → clock, datasource, zerolog
@@ -168,7 +174,9 @@ DeviceReader.Start ──data channel (unbuffered, one []DataPoint per poll)─�
   to the writer's queue while nothing is spooled and the queue has room, else appends it
   to `<dir>/<output>.spool` and hands the file over in order whenever the queue has
   room. It owns the file and the writer's input: `app` closes the spool's queue, the
-  spool closes the writer's input. What is left on disk at shutdown is sent after the
+  spool closes the writer's input. The writer's queue of a spooled output holds 8 polls
+  (`buffer_size` is not used), because what is queued in memory is lost on a restart;
+  so is the batch the writer is sending. What is left on disk at shutdown is sent after the
   next start.
 - **Writers own** their external resource (file, broker connection, InfluxDB client) and
   are the only code that writes to it. The channel returned by `Writer.Start` is closed
@@ -189,8 +197,8 @@ DeviceReader.Start ──data channel (unbuffered, one []DataPoint per poll)─�
    bound) ends the process with exit 1. **Connecting is not construction:** readers connect on their first poll, so a
    device that is down at startup does not stop the others and recovers on its own.
 3. `main` binds the status socket (`-status-socket`, default `/tmp/datalogger.sock`,
-   `""` = off; a socket left by a crash is removed, any other file there fails startup
-   with exit 1) and serves `App.Status` on it until `run` returns (then the socket file
+   `""` = off; a socket left by a crash is removed; a socket a running instance answers
+   on, or any other file there, fails startup with exit 1) and serves `App.Status` on it until `run` returns (then the socket file
    is removed). `app.Run` starts the writers, then one `modbus.Bus` per Modbus connection, then the readers
    with one router each. Each reader polls at once, then every `poll_interval`.
 
@@ -201,7 +209,8 @@ DeviceReader.Start ──data channel (unbuffered, one []DataPoint per poll)─�
   a reconnect on
   connection errors, detected by type: Modbus on `net.OpError`, EOF, closed connection,
   `ECONNRESET`, `EPIPE`, a connection that cannot be opened, and `EIO`, `ENXIO`,
-  `ENODEV`, `EBADF` (a serial port that went away); the next poll dials again. Timeouts
+  `ENODEV`, `EBADF` (a serial port that went away), and after a protocol error (logged at
+  debug: a frame may be left unread); the next poll dials again. Timeouts
   and Modbus exceptions keep a TCP connection (three timeouts in a row redial it); a serial port is reopened after a timeout
   (section 7); HTTP closes idle connections on every transport error (`net.Error`)
   and truncated bodies (status and parse errors do not). A reader never stops because of
@@ -342,6 +351,9 @@ deadline (drain or hard).
   would deliver 0 or
   false, which looks like a reading. Such a point is warned about once, further failures
   are logged at debug, and an info line follows when it can be read again.
+- A JSON body that is not valid JSON (cut off, or `NaN`) fails the poll; a byte order
+  mark is ignored. gjson would read a cut-off number as a smaller one. A `json_path` that
+  starts with `..` reads JSON Lines: every line must be valid JSON.
 - One request per poll; points are parsed in order. A response from which no point can
   be extracted fails the poll (backoff, failure log), like a status error.
 - A request that cannot be built (bad URL, method) fails startup; an unreachable endpoint
@@ -360,7 +372,8 @@ deadline (drain or hard).
   then debug, info when the type matches again. After a restart the server may hold
   another type; that line is rejected and logged as a partial write.
 - Batching: a full `batch_size` of lines (default 10000) is written at once, a partial batch every
-  `batch_timeout` (default 1 s). Retries only for network errors, 5xx and 429:
+  `batch_timeout` (default 1 s), and at 8 MB of line protocol (the server refuses bodies
+  above 10 MB). Retries only for network errors, 5xx and 429:
   `max_retries` (default 3) at `retry_delay` (default 1 s, each logged as a warning);
   then the server counts as unavailable (one error log), the batch is kept and retried
   with the wait doubling up to 1 min, at debug, until it is written (info). A longer
@@ -409,7 +422,8 @@ deadline (drain or hard).
   before the first value of a point on a session, a retained config message (QoS 1) on
   `<prefix>/<sensor|binary_sensor>/<topic>/<device>_<point>/config` (IDs reduced to
   letters, digits, `_` and `-`) names the state topic, `value_template`
-  `{{ value_json.value }}` (bools: `ON`/`OFF`, a binary sensor), the unit, the
+  `{{ value_json.value }}` (bools: `ON`/`OFF`, a binary sensor; only HTTP bools and
+  `expr` results are bools, a Modbus `bool` is the number 1 or 0), the unit, the
   availability topic and one Home Assistant device per datalogger device. A failed
   config publish is logged and tried again with the next poll.
 - Topic: `<topic>/<device>/<point>` (`topic` default `datalogger`); payload
@@ -479,6 +493,9 @@ deadline (drain or hard).
 - Batching: a poll is sent at once unless further polls are queued; those join the same
   request, up to `max_batch` readings (default 1000; a larger poll is split). No timer:
   a single poll is never delayed.
+- A redirect is followed only when it keeps the method (307, 308); after a 301, 302 or
+  303 Go would send a GET without the body, so it counts as any other status (also for
+  InfluxDB writes).
 - Any 2xx is a success. Transport errors, 5xx and 429 are retried like InfluxDB:
   `max_retries` (default 3) at `retry_delay` (default 1 s; a longer `Retry-After`,
   seconds or a date, wins, at most 1 min), then the endpoint counts as unavailable (one
@@ -494,7 +511,9 @@ deadline (drain or hard).
 - `spool: {dir, max_size_mb}` on an InfluxDB or webhook output (validation rejects it on
   others and requires `dir`; the output name names the file and has no `/`). Those
   writers keep a batch through an outage, so their queue fills; with a spool the polls
-  that find it full go to disk instead of being dropped.
+  that find it full go to disk instead of being dropped. Their queue holds 8 polls
+  (`buffer_size` is not used), so an outage reaches the disk at once; what is queued in
+  memory, and the batch being sent, are lost on a restart.
 - File: one line per poll, a JSON array of points with their value as text and its Go
   kind (`f`, `i`, `u`, `b`, `s`), so int64, uint64, NaN and ±Inf keep their type. The
   read position is saved in `<file>.offset` at most once per second and on stop;
@@ -673,7 +692,9 @@ deadline (drain or hard).
   types; it creates them through `Create*` factories that switch on the config type and
   return a typed error for an unknown one.
 - **Required dependencies:** all dependencies are required. `New(Deps)` validates them
-  once and returns `ErrMissingDependency` naming every missing field. No optional
+  once and returns `ErrMissingDependency` naming every missing field.
+  The exceptions are `poll.Loop` and `retry.Retrier`: struct literals that an already
+  validated reader or writer fills completely. No optional
   components behind `if x != nil`; a feature that can be switched off is a separate
   component. Missing **data** (no reading yet) is normal and returns an explicit answer.
 - **Functional options** (MAY) only for optional *settings* with a default, and only from

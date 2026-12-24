@@ -624,3 +624,16 @@ func TestCreateSpool(t *testing.T) {
 		zerolog.Nop(), clock.Real{})
 	assert.ErrorContains(t, err, "spool: create directory")
 }
+
+// Regression: a spooled output kept buffer_size polls (1000) in memory before any
+// reached the disk, so a restart during an outage lost them.
+func TestSpooledOutputKeepsOnlyAFewPollsInMemory(t *testing.T) {
+	t.Parallel()
+	routes, err := createOutputs([]config.Output{{
+		Name: "hook", Type: "webhook", BufferSize: 1000,
+		Webhook: &config.WebhookConfig{URL: "http://collector"},
+		Spool:   &config.SpoolConfig{Dir: t.TempDir()},
+	}}, zerolog.Nop(), clock.Real{})
+	require.NoError(t, err)
+	assert.Equal(t, spooledBufferSize, routes[0].bufferSize)
+}

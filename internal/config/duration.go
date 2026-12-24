@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -62,10 +63,44 @@ func parseDuration(s string) (time.Duration, error) {
 	return d, nil
 }
 
-// decodeHook is the decode hook of Load: durations as above, and comma-separated
+// uintHook rejects a number that does not fit its unsigned field: decoding would wrap
+// it around (register: 70000 became 4464). Strings are checked by the decoder itself.
+func uintHook(_ reflect.Type, to reflect.Type, data any) (any, error) {
+	if to.Kind() < reflect.Uint || to.Kind() > reflect.Uint64 {
+		return data, nil
+	}
+	if !fitsUint(reflect.ValueOf(data), reflect.Zero(to)) {
+		return nil, fmt.Errorf("%v does not fit a %s", data, to.Kind())
+	}
+	return data, nil
+}
+
+// fitsUint reports whether the number v can be stored in the unsigned field; anything
+// that is no number is left to the decoder.
+func fitsUint(v, field reflect.Value) bool {
+	switch {
+	case v.CanInt():
+		return v.Int() >= 0 && !field.OverflowUint(uint64(v.Int()))
+	case v.CanUint():
+		return !field.OverflowUint(v.Uint())
+	case v.CanFloat():
+		f := v.Float()
+		return isWholeUint(f) && !field.OverflowUint(uint64(f))
+	}
+	return true
+}
+
+// isWholeUint reports whether f is a whole number an unsigned field may hold; the
+// upper bound keeps the conversion to uint64 defined.
+func isWholeUint(f float64) bool {
+	return f >= 0 && f <= math.MaxUint32 && f == math.Trunc(f)
+}
+
+// decodeHook is the decode hook of Load: numbers and durations as above, and comma-separated
 // strings into lists, as viper does by default.
 func decodeHook() mapstructure.DecodeHookFunc {
 	return mapstructure.ComposeDecodeHookFunc(
+		uintHook,
 		durationHook,
 		mapstructure.StringToSliceHookFunc(","),
 	)

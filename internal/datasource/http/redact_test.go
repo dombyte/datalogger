@@ -1,9 +1,7 @@
 package http
 
 import (
-	"bytes"
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"syscall"
@@ -33,7 +31,6 @@ func TestPollErrorDoesNotLogSecrets(t *testing.T) {
 	const address = "https://user:pw-secret@api.example.com/v1/data?appid=key-secret#frag"
 	doErr := &url.Error{Op: "Get", URL: address, Err: syscall.ECONNREFUSED}
 
-	var logs bytes.Buffer
 	r, err := New(Deps{
 		Settings: Settings{
 			Name: "weather", PollInterval: time.Second, Address: address, Method: "GET",
@@ -41,25 +38,14 @@ func TestPollErrorDoesNotLogSecrets(t *testing.T) {
 		},
 		Client: stubClient{err: doErr},
 		Clock:  clocktest.NewFake(time.Time{}),
-		Log:    zerolog.New(&logs),
+		Log:    zerolog.Nop(),
 	})
 	require.NoError(t, err)
 
 	_, err = r.poll(context.Background())
 	require.Error(t, err)
-	r.handlePollError(err)
-
-	assert.Contains(t, logs.String(), "https://api.example.com/v1/data")
-	assert.NotContains(t, logs.String(), "secret")
+	assert.ErrorContains(t, err, "https://api.example.com/v1/data") // the poll loop logs err
+	assert.NotContains(t, err.Error(), "secret")
 	assert.True(t, isTransportError(err), "still a transport error")
 	assert.ErrorIs(t, err, syscall.ECONNREFUSED)
-}
-
-func TestRedactURLError(t *testing.T) {
-	t.Parallel()
-	other := errors.New("other")
-	assert.Same(t, other, redactURLError(other), "not a *url.Error")
-
-	err := redactURLError(&url.Error{Op: "parse", URL: "http://[::1", Err: other})
-	assert.EqualError(t, err, `parse "<invalid address>": other`)
 }

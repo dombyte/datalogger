@@ -16,17 +16,7 @@ import (
 
 	"github.com/dombyte/datalogger/internal/clock"
 	"github.com/dombyte/datalogger/internal/datasource"
-)
-
-const (
-	// Backoff after failed polls: starts at initialBackoff and doubles up to maxBackoff.
-	initialBackoff = 100 * time.Millisecond
-	maxBackoff     = 30 * time.Second
-	backoffFactor  = 2
-
-	// errorAfterFailures is the number of failed polls in a row from which a failure is
-	// logged at error; single failures that the next poll recovers from are warnings.
-	errorAfterFailures = 3
+	"github.com/dombyte/datalogger/internal/datasource/poll"
 )
 
 var (
@@ -83,9 +73,7 @@ type Reader struct {
 	registers [][]uint16
 	slots     []slot
 
-	client       Client // nil while disconnected
-	failCount    int
-	backoff      time.Duration
+	client       Client          // nil while disconnected
 	failedPoints map[string]bool // points whose last read failed
 }
 
@@ -195,72 +183,16 @@ func (r *Reader) Start(ctx context.Context) <-chan []datasource.DataPoint {
 	return dataCh
 }
 
-// pollLoop polls at once and on every tick until ctx is cancelled, then disconnects. After a failed
-// poll the next one runs when the backoff has passed, not on the next tick: the
-// backoff is the time to the retry, also with a long poll interval.
+// pollLoop polls until ctx is cancelled, then disconnects.
 func (r *Reader) pollLoop(ctx context.Context, dataCh chan<- []datasource.DataPoint) {
 	defer close(dataCh)
 	defer r.disconnect()
 
-	ticker := r.clock.NewTicker(r.settings.PollInterval)
-	defer ticker.Stop()
-
-	// The first poll runs at once: with a long poll interval the first data would
-	// otherwise arrive one interval after the start.
-	for ctx.Err() == nil {
-		r.pollOnce(ctx, dataCh)
-		if !r.waitNext(ctx, ticker) {
-			return
-		}
+	loop := poll.Loop{
+		Interval: r.settings.PollInterval, Clock: r.clock, Log: r.logger,
+		Poll: r.poll, Failed: r.pollFailed,
 	}
-}
-
-// waitNext waits for the next poll: the backoff after a failed poll, else the next
-// tick. It returns false when ctx ends first.
-func (r *Reader) waitNext(ctx context.Context, ticker clock.Ticker) bool {
-	if r.backoff > 0 {
-		r.logger.Debug().Stringer("wait", r.backoff).Msg("Waiting before retry after a failure")
-		if !clock.Sleep(ctx, r.clock, r.backoff) {
-			return false
-		}
-		// A tick that came during the wait would poll again right after the retry.
-		select {
-		case <-ticker.C():
-		default:
-		}
-		return true
-	}
-	select {
-	case <-ctx.Done():
-		return false
-	case <-ticker.C():
-		return true
-	}
-}
-
-// pollOnce reads all points and sends what was read.
-func (r *Reader) pollOnce(ctx context.Context, dataCh chan<- []datasource.DataPoint) {
-	r.logger.Debug().Msg("Starting Modbus poll")
-	points, err := r.poll(ctx)
-	switch {
-	case err == nil:
-		r.handlePollSuccess(len(points))
-	case ctx.Err() != nil:
-		// Points read before the shutdown are still delivered below.
-		r.logger.Debug().Err(err).Msg("Modbus poll cancelled during shutdown")
-	default:
-		r.handlePollError(err)
-	}
-	send(dataCh, points)
-}
-
-// send delivers the points of a finished poll as one batch, also during shutdown: the
-// router reads until the reader closes the channel, so data that was already read is
-// never lost. A poll without points sends nothing.
-func send(dataCh chan<- []datasource.DataPoint, points []datasource.DataPoint) {
-	if len(points) > 0 {
-		dataCh <- points
-	}
+	loop.Run(ctx, dataCh)
 }
 
 // poll connects if needed and reads all points in the configured mode. Points that
@@ -281,35 +213,12 @@ func (r *Reader) poll(ctx context.Context) ([]datasource.DataPoint, error) {
 	return r.readDirectMode(ctx)
 }
 
-// handlePollError grows the backoff, logs the error (a warning until errorAfterFailures
-// polls failed in a row) and drops a broken connection, so the next poll dials again.
-func (r *Reader) handlePollError(err error) {
-	r.failCount++
-	r.backoff = min(max(r.backoff*backoffFactor, initialBackoff), maxBackoff)
-
-	level := zerolog.WarnLevel
-	if r.failCount >= errorAfterFailures {
-		level = zerolog.ErrorLevel
-	}
-	r.logger.WithLevel(level).Err(err).Int("failure_count", r.failCount).
-		Stringer("retry_in", r.backoff).Msg("Modbus poll failed")
-
+// pollFailed drops a broken connection, so the next poll dials again.
+func (r *Reader) pollFailed(err error) {
 	if r.client != nil && isConnectionError(err) {
 		r.logger.Debug().Msg("Connection lost, reconnecting on the next poll")
 		r.disconnect()
 	}
-}
-
-// handlePollSuccess resets the backoff and logs a recovery at info.
-func (r *Reader) handlePollSuccess(count int) {
-	if r.failCount > 0 {
-		r.logger.Info().Int("failures", r.failCount).Int("points", count).
-			Msg("Modbus poll recovered from previous error")
-	} else {
-		r.logger.Debug().Int("points", count).Msg("Modbus poll completed")
-	}
-	r.failCount = 0
-	r.backoff = 0
 }
 
 // disconnect closes the current connection, if any.

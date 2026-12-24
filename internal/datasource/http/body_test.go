@@ -85,3 +85,50 @@ func TestStatusErrorDrainsBody(t *testing.T) {
 	assert.Equal(t, len(`{"error": "busy"}`), body.read)
 	assert.True(t, body.closed)
 }
+
+// Regression: gjson reads a cut-off document, so `{"v": 2` (of 23) was recorded as 2.
+func TestInvalidJSONFailsPoll(t *testing.T) {
+	t.Parallel()
+	for body, wantErr := range map[string]bool{
+		`{"v": 2`:                true,
+		`{"v": 2} trailing`:      true,
+		"\xef\xbb\xbf{\"v\": 2}": false, // a byte order mark is no damage
+	} {
+		r := bodyReader(t, &http.Response{
+			StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)),
+		})
+		_, err := r.poll(context.Background())
+		assert.Equal(t, wantErr, err != nil, "%q: %v", body, err)
+	}
+}
+
+// Regression: an address without a scheme passed the check and failed every poll.
+func TestNewRejectsAddressWithoutSchemeOrHost(t *testing.T) {
+	t.Parallel()
+	for _, address := range []string{"192.168.1.5/api", "device:80", "ftp://device", "http://"} {
+		_, err := New(Deps{
+			Settings: Settings{
+				Name: "meter", PollInterval: time.Second, Address: address, Method: "GET",
+				ResponseType: "json", Points: []Point{{Name: "v", JSONPath: "v", Scale: 1}},
+			},
+			Client: stubClient{}, Clock: clocktest.NewFake(time.Time{}), Log: zerolog.Nop(),
+		})
+		assert.ErrorIs(t, err, ErrInvalidSettings, address)
+	}
+}
+
+// A ".." path reads JSON Lines: each line is checked on its own.
+func TestJSONLines(t *testing.T) {
+	t.Parallel()
+	for body, wantErr := range map[string]bool{
+		"{\"v\": 1}\r\n{\"v\": 2}\r\n": false,
+		"{\"v\": 1}\n{\"v\": 2":        true,
+	} {
+		r := bodyReader(t, &http.Response{
+			StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)),
+		})
+		r.settings.Points = []Point{{Name: "v", JSONPath: "..1.v", Scale: 1}}
+		_, err := r.poll(context.Background())
+		assert.Equal(t, wantErr, err != nil, "%q: %v", body, err)
+	}
+}

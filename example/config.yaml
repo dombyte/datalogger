@@ -248,7 +248,9 @@ devices:
 #                send them in order once it is back, also after a restart.
 #                dir: where <output>.spool is kept; max_size_mb: limit (default 100),
 #                new polls are dropped above it. After a crash a few polls (up to one
-#                second) may be sent twice.
+#                second) may be sent twice. Such an output queues only 8 polls in
+#                memory (buffer_size is not used); they and the batch being sent are
+#                lost on a restart.
 # =====================================================================================
 outputs:
   # ----- InfluxDB 3 --------------------------------------------------------------------
@@ -257,7 +259,6 @@ outputs:
   # At most 499 points per device (excluded points do not count).
   - name: influxdb
     type: influxdb
-    buffer_size: 1000
     spool: # optional store and forward while InfluxDB is down
       dir: ./data/spool
       max_size_mb: 100
@@ -303,7 +304,8 @@ outputs:
       # <topic>/availability holds a retained "online" while connected and "offline"
       # after a stop or a lost connection (last will).
       # discovery_prefix: homeassistant publishes a Home Assistant discovery config per
-      # point (retained), so every point appears as a sensor (bools: binary sensors).
+      # point (retained), so every point appears as a sensor (bools from HTTP or expr:
+      # binary sensors; a Modbus bool is the number 1 or 0, use an expr "value == 1").
       discovery_prefix: "" # empty: off
       qos: 1 # 0, 1 or 2
       retain: false

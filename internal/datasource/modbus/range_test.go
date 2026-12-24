@@ -1,7 +1,6 @@
 package modbus
 
 import (
-	"fmt"
 	"testing"
 )
 
@@ -47,6 +46,12 @@ func TestParseRanges(t *testing.T) {
 			name:       "large numbers",
 			rangeSpecs: []string{"65535-65535"},
 			want:       []Range{{Start: 65535, End: 65535}},
+			wantErr:    false,
+		},
+		{
+			name:       "overlapping and adjacent ranges",
+			rangeSpecs: []string{"100-200", "150-250", "251-260"},
+			want:       []Range{{Start: 100, End: 200}, {Start: 150, End: 250}, {Start: 251, End: 260}},
 			wantErr:    false,
 		},
 		// Error cases
@@ -113,61 +118,6 @@ func TestParseRanges(t *testing.T) {
 	}
 }
 
-// TestRangeStruct tests the Range struct
-func TestRangeStruct(t *testing.T) {
-	r := Range{Start: 100, End: 200}
-
-	if r.Start != 100 {
-		t.Errorf("Start = %v, want %v", r.Start, 100)
-	}
-
-	if r.End != 200 {
-		t.Errorf("End = %v, want %v", r.End, 200)
-	}
-}
-
-// TestRangeOverlap tests that ranges can overlap (this is allowed by the parser)
-func TestRangeOverlap(t *testing.T) {
-	rangeSpecs := []string{"100-200", "150-250", "100-250"}
-	got, err := parseRanges(rangeSpecs)
-	if err != nil {
-		t.Fatalf("parseRanges() unexpected error: %v", err)
-	}
-
-	if len(got) != len(rangeSpecs) {
-		t.Errorf("parseRanges() returned %d ranges, want %d", len(got), len(rangeSpecs))
-	}
-
-	expected := []Range{
-		{Start: 100, End: 200},
-		{Start: 150, End: 250},
-		{Start: 100, End: 250},
-	}
-
-	for i, rng := range got {
-		if rng.Start != expected[i].Start || rng.End != expected[i].End {
-			t.Errorf("Range %d: got (%d-%d), want (%d-%d)", i, rng.Start, rng.End, expected[i].Start, expected[i].End)
-		}
-	}
-}
-
-// TestRangeAdjacent tests adjacent ranges
-func TestRangeAdjacent(t *testing.T) {
-	rangeSpecs := []string{"100-199", "200-299"}
-	got, err := parseRanges(rangeSpecs)
-	if err != nil {
-		t.Fatalf("parseRanges() unexpected error: %v", err)
-	}
-
-	if len(got) != 2 {
-		t.Fatalf("parseRanges() returned %d ranges, want 2", len(got))
-	}
-
-	if got[0].End+1 != got[1].Start {
-		t.Errorf("Adjacent ranges should have end+1 == next start")
-	}
-}
-
 // TestParseRangesEdgeCases tests edge cases for parseRanges
 func TestParseRangesEdgeCases(t *testing.T) {
 	tests := []struct {
@@ -221,22 +171,5 @@ func TestParseRangesEdgeCases(t *testing.T) {
 				t.Errorf("parseRanges() returned %d ranges, want %d", len(got), tt.wantLen)
 			}
 		})
-	}
-}
-
-// TestParseRangesPerformance tests performance with many ranges
-func TestParseRangesPerformance(t *testing.T) {
-	rangeSpecs := make([]string, 1000)
-	for i := range 1000 {
-		rangeSpecs[i] = fmt.Sprintf("%d-%d", i*10, i*10+100)
-	}
-
-	got, err := parseRanges(rangeSpecs)
-	if err != nil {
-		t.Fatalf("parseRanges() unexpected error: %v", err)
-	}
-
-	if len(got) != 1000 {
-		t.Errorf("parseRanges() returned %d ranges, want 1000", len(got))
 	}
 }

@@ -138,7 +138,8 @@ outputs:
 - InfluxDB and webhook outputs can keep polls on disk instead (`spool: {dir:
   ./data/spool, max_size_mb: 100}`): while the output is down, the polls that find its
   queue full are written to `<dir>/<output>.spool` and sent in order once it is back,
-  also after a restart. Above `max_size_mb` new polls are dropped. After a crash up to
+  also after a restart. The queue of a spooled output holds 8 polls (`buffer_size` is
+  not used); they and the batch being sent are lost on a restart. Above `max_size_mb` new polls are dropped. After a crash up to
   one second of polls may be sent twice (InfluxDB stores an identical row once).
 
 ### Devices
@@ -319,7 +320,7 @@ outputs:
   the packaged systemd service restarts on failure, but not after exit code 2.
 - **Status and health:** the running process answers on a Unix socket
   (`-status-socket`, default `/tmp/datalogger.sock`; the systemd service uses
-  `/run/datalogger/datalogger.sock`; `-status-socket ""` turns it off).
+  `/run/datalogger/datalogger.sock`; `-status-socket ""` turns it off). Each instance on a host needs its own socket.
   `datalogger -status` prints every device (polls, points, last poll) and output
   (queued polls, dropped points, how long it has taken no data) as JSON.
   `datalogger -healthcheck` exits 0 when healthy and 1 when the process does not answer

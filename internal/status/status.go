@@ -18,6 +18,9 @@ import (
 )
 
 const (
+	// dialTimeout bounds the check whether a socket is still served.
+	dialTimeout = time.Second
+
 	// StallAfter is how long an output may hold queued polls without taking one before
 	// it counts as stuck.
 	StallAfter = 5 * time.Minute
@@ -98,6 +101,11 @@ func Listen(path string) (net.Listener, error) {
 	if info, err := os.Lstat(path); err == nil {
 		if info.Mode()&os.ModeSocket == 0 {
 			return nil, fmt.Errorf("status: %s exists and is no socket", path)
+		}
+		if conn, err := net.DialTimeout("unix", path, dialTimeout); err == nil {
+			_ = conn.Close() // only asked whether something listens
+			return nil, fmt.Errorf("status: %s is in use by a running instance "+
+				"(set another -status-socket or \"\")", path)
 		}
 		if err := os.Remove(path); err != nil {
 			return nil, fmt.Errorf("status: remove old socket: %w", err)
