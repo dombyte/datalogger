@@ -416,7 +416,8 @@ deadline (drain or hard).
   before the first value of a point on a session, a retained config message (QoS 1) on
   `<prefix>/<sensor|binary_sensor>/<topic>/<device>_<point>/config` (IDs reduced to
   letters, digits, `_` and `-`) names the state topic, `value_template`
-  `{{ value_json.value }}` (bools: `ON`/`OFF`, a binary sensor), the unit, the
+  `{{ value_json.value }}` (bools: `ON`/`OFF`, a binary sensor; only HTTP bools and
+  `expr` results are bools, a Modbus `bool` is the number 1 or 0), the unit, the
   availability topic and one Home Assistant device per datalogger device. A failed
   config publish is logged and tried again with the next poll.
 - Topic: `<topic>/<device>/<point>` (`topic` default `datalogger`); payload
