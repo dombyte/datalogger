@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/InfluxCommunity/influxdb3-go/v2/influxdb3"
+
+	"github.com/dombyte/datalogger/internal/httpreq"
 )
 
 const (
@@ -21,9 +23,6 @@ const (
 	// most servers close it themselves: a request that reuses a connection the server
 	// is closing fails, and Go does not resend a POST.
 	idleConnTimeout = 30 * time.Second
-
-	// maxRedirects is net/http's own limit, which a CheckRedirect replaces.
-	maxRedirects = 10
 )
 
 // Client writes line protocol to InfluxDB; *influxdb3.Client implements it.
@@ -76,14 +75,5 @@ func newHTTPClient(timeout time.Duration, insecure bool) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: insecure}
 	transport.IdleConnTimeout = idleConnTimeout
-	return &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: keepMethod}
-}
-
-// keepMethod follows a redirect only while the method stays (307, 308): after a 301,
-// 302 or 303 Go sends a GET without the lines, whose 200 would count as written.
-func keepMethod(req *http.Request, via []*http.Request) error {
-	if req.Method != via[0].Method || len(via) >= maxRedirects {
-		return http.ErrUseLastResponse
-	}
-	return nil
+	return &http.Client{Timeout: timeout, Transport: transport, CheckRedirect: httpreq.KeepMethod}
 }

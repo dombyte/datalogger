@@ -2,7 +2,6 @@ package http
 
 import (
 	"context"
-	"errors"
 	"net/http"
 	"net/url"
 	"syscall"
@@ -49,13 +48,4 @@ func TestPollErrorDoesNotLogSecrets(t *testing.T) {
 	assert.NotContains(t, err.Error(), "secret")
 	assert.True(t, isTransportError(err), "still a transport error")
 	assert.ErrorIs(t, err, syscall.ECONNREFUSED)
-}
-
-func TestRedactURLError(t *testing.T) {
-	t.Parallel()
-	other := errors.New("other")
-	assert.Same(t, other, redactURLError(other), "not a *url.Error")
-
-	err := redactURLError(&url.Error{Op: "parse", URL: "http://[::1", Err: other})
-	assert.EqualError(t, err, `parse "<invalid address>": other`)
 }
