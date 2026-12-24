@@ -78,6 +78,7 @@ internal/clock/          Clock interface (Now, tickers, After) + Sleep; clocktes
 internal/status/         status snapshot, health rule, Unix socket server and client
 internal/spool/          store and forward of an output: polls on disk while it is down
 internal/datasource/     DataPoint type, DeviceReader interface
+  poll/                  poll loop of the readers: send, backoff, failure log
   modbus/                Modbus TCP/RTU reader: direct + range mode, chunking, reconnect;
                          Bus: one connection (TCP device or shared serial port)
   http/                  HTTP reader: GET/POST, headers/body, JSON (gjson) / text
@@ -111,8 +112,9 @@ cmd/datalogger    → app, clock, config, status
 app               → clock, config, spool, status, datasource{,/modbus,/http},
                     output{,/csv,/influxdb,/mqtt,/api,/webhook}, transform
 transform         → datasource, expr-lang/expr
-datasource/modbus → clock, datasource, simonvetter/modbus
-datasource/http   → clock, datasource, gjson
+datasource/poll   → clock, datasource, zerolog
+datasource/modbus → clock, datasource{,/poll}, simonvetter/modbus
+datasource/http   → clock, datasource{,/poll}, gjson
 output            → datasource
 output/csv        → clock, datasource
 output/influxdb   → clock, datasource, influxdb3-go

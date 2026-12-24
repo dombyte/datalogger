@@ -20,18 +20,10 @@ import (
 
 	"github.com/dombyte/datalogger/internal/clock"
 	"github.com/dombyte/datalogger/internal/datasource"
+	"github.com/dombyte/datalogger/internal/datasource/poll"
 )
 
 const (
-	// Backoff after failed polls: starts at initialBackoff and doubles up to maxBackoff.
-	initialBackoff = 100 * time.Millisecond
-	maxBackoff     = 30 * time.Second
-	backoffFactor  = 2
-
-	// errorAfterFailures is the number of failed polls in a row from which a failure is
-	// logged at error; single failures that the next poll recovers from are warnings.
-	errorAfterFailures = 3
-
 	// maxBodySize bounds the response body; device APIs answer with a few KiB.
 	maxBodySize = 10 << 20
 
@@ -83,12 +75,10 @@ type Deps struct {
 
 // Reader polls one HTTP endpoint.
 type Reader struct {
-	settings  Settings
-	client    Client
-	clock     clock.Clock
-	logger    zerolog.Logger
-	failCount int
-	backoff   time.Duration
+	settings Settings
+	client   Client
+	clock    clock.Clock
+	logger   zerolog.Logger
 
 	failedPoints map[string]bool // points whose last extraction failed
 }
@@ -163,71 +153,15 @@ func (r *Reader) Start(ctx context.Context) <-chan []datasource.DataPoint {
 	return dataCh
 }
 
-// pollLoop polls at once and on every tick until ctx is cancelled. After a failed
-// poll the next one runs when the backoff has passed, not on the next tick: the
-// backoff is the time to the retry, also with a long poll interval.
+// pollLoop polls until ctx is cancelled.
 func (r *Reader) pollLoop(ctx context.Context, dataCh chan<- []datasource.DataPoint) {
 	defer close(dataCh)
 
-	ticker := r.clock.NewTicker(r.settings.PollInterval)
-	defer ticker.Stop()
-
-	// The first poll runs at once: with a long poll interval the first data would
-	// otherwise arrive one interval after the start.
-	for ctx.Err() == nil {
-		r.pollOnce(ctx, dataCh)
-		if !r.waitNext(ctx, ticker) {
-			return
-		}
+	loop := poll.Loop{
+		Interval: r.settings.PollInterval, Clock: r.clock, Log: r.logger,
+		Poll: r.poll, Failed: r.pollFailed,
 	}
-}
-
-// waitNext waits for the next poll: the backoff after a failed poll, else the next
-// tick. It returns false when ctx ends first.
-func (r *Reader) waitNext(ctx context.Context, ticker clock.Ticker) bool {
-	if r.backoff > 0 {
-		r.logger.Debug().Stringer("wait", r.backoff).Msg("Waiting before retry after a failure")
-		if !clock.Sleep(ctx, r.clock, r.backoff) {
-			return false
-		}
-		// A tick that came during the wait would poll again right after the retry.
-		select {
-		case <-ticker.C():
-		default:
-		}
-		return true
-	}
-	select {
-	case <-ctx.Done():
-		return false
-	case <-ticker.C():
-		return true
-	}
-}
-
-// pollOnce reads all points and sends what was read.
-func (r *Reader) pollOnce(ctx context.Context, dataCh chan<- []datasource.DataPoint) {
-	r.logger.Debug().Msg("Starting HTTP poll")
-	points, err := r.poll(ctx)
-	if err != nil {
-		if ctx.Err() != nil {
-			r.logger.Debug().Err(err).Msg("HTTP poll cancelled during shutdown")
-			return
-		}
-		r.handlePollError(err)
-		return
-	}
-	r.handlePollSuccess(len(points))
-	send(dataCh, points)
-}
-
-// send delivers the points of a finished poll as one batch, also during shutdown: the
-// router reads until the reader closes the channel, so data that was already read is
-// never lost. A poll without points sends nothing.
-func send(dataCh chan<- []datasource.DataPoint, points []datasource.DataPoint) {
-	if len(points) > 0 {
-		dataCh <- points
-	}
+	loop.Run(ctx, dataCh)
 }
 
 // poll sends the request and parses all points; they share the receive timestamp.
@@ -359,34 +293,11 @@ func (r *Reader) pointFound(name string) {
 	}
 }
 
-// handlePollError grows the backoff, logs the error (a warning until errorAfterFailures
-// polls failed in a row) and drops idle connections after a transport error.
-func (r *Reader) handlePollError(err error) {
-	r.failCount++
-	r.backoff = min(max(r.backoff*backoffFactor, initialBackoff), maxBackoff)
-
-	level := zerolog.WarnLevel
-	if r.failCount >= errorAfterFailures {
-		level = zerolog.ErrorLevel
-	}
-	r.logger.WithLevel(level).Err(err).Int("failure_count", r.failCount).
-		Stringer("retry_in", r.backoff).Msg("HTTP poll failed")
-
+// pollFailed drops idle connections after a transport error.
+func (r *Reader) pollFailed(err error) {
 	if isTransportError(err) {
 		r.client.CloseIdleConnections()
 	}
-}
-
-// handlePollSuccess resets the backoff and logs a recovery at info.
-func (r *Reader) handlePollSuccess(count int) {
-	if r.failCount > 0 {
-		r.logger.Info().Int("failures", r.failCount).Int("points", count).
-			Msg("HTTP poll recovered from previous error")
-	} else {
-		r.logger.Debug().Int("points", count).Msg("HTTP poll completed")
-	}
-	r.failCount = 0
-	r.backoff = 0
 }
 
 // isTransportError reports whether err came from the connection: every error of
