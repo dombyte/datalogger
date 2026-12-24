@@ -25,7 +25,7 @@ import (
 
 const (
 	dirPerm  = 0o750
-	filePerm = 0o640
+	filePerm = 0o600
 
 	// offsetInterval is how often the read position is saved while the spool is
 	// replayed: more often costs a write per poll, less often more duplicates after a

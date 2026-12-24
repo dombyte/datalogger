@@ -38,6 +38,19 @@
       ]
     },
     {
+      "description": "Renovate leaves the go directive alone by default; CI and releases build with it",
+      "matchManagers": [
+        "gomod"
+      ],
+      "matchDepNames": [
+        "go"
+      ],
+      "matchDepTypes": [
+        "golang"
+      ],
+      "rangeStrategy": "bump"
+    },
+    {
       "matchManagers": [
         "dockerfile"
       ],
