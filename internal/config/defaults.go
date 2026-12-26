@@ -40,8 +40,8 @@ func (c *Config) applyDefaults() {
 	}
 }
 
-// applyDefaults fills in the timeout, the point scale, the HTTP method and the response
-// type.
+// applyDefaults fills in the timeout, the point settings, the HTTP method and the
+// response type.
 func (d *Device) applyDefaults() {
 	// Without a timeout a hanging device would block its poll loop forever.
 	if d.Timeout == 0 {
@@ -49,10 +49,7 @@ func (d *Device) applyDefaults() {
 	}
 
 	for i := range d.Points {
-		// A scale of 0 would turn every value into the offset, so 0 means "not set".
-		if d.Points[i].Scale == 0 {
-			d.Points[i].Scale = 1
-		}
+		d.Points[i].applyDefaults(d.Type)
 	}
 
 	if m := d.Modbus; m != nil && strings.HasPrefix(m.Address, rtuScheme) {
@@ -61,6 +58,18 @@ func (d *Device) applyDefaults() {
 
 	if d.HTTP != nil {
 		d.HTTP.applyDefaults()
+	}
+}
+
+// applyDefaults fills in the register count of a Modbus point and the scale.
+func (p *Point) applyDefaults(deviceType string) {
+	// The type says how many registers a value spans.
+	if deviceType == "modbus" && p.Count == 0 {
+		p.Count, _ = modbusRegisterCount(p.Type) // 0 for a type validation rejects
+	}
+	// A scale of 0 would turn every value into the offset, so 0 means "not set".
+	if p.Scale == 0 {
+		p.Scale = 1
 	}
 }
 

@@ -71,9 +71,10 @@ devices:
       # Their requests then run one after the other.
     # Point options (Modbus):
     #   register       start register address
-    #   count          number of registers: 1 for 16-bit types and bool,
-    #                  2 for int32/uint32/float32, 4 for int64/uint64/float64 (required);
-    #                  string: the registers of the text, two characters each
+    #   count          number of registers (default: what the type needs, 1 for 16-bit
+    #                  types and bool, 2 for int32/uint32/float32, 4 for
+    #                  int64/uint64/float64); set it for string: the registers of the
+    #                  text, two characters each (default 1)
     #   type           int16, uint16, int32, uint32, float32, int64, uint64, float64,
     #                  bool, string (numbers are delivered as float64, string as text)
     #   function_code  1 = coils, 2 = discrete inputs (both type bool), 3 = holding
