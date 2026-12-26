@@ -80,9 +80,10 @@ internal/status/         status snapshot, health rule, Unix socket server and cl
 internal/spool/          store and forward of an output: polls on disk while it is down
 internal/datasource/     DataPoint type, DeviceReader interface
   poll/                  poll loop of the readers: send, backoff, failure log
+  payload/               points from what a device sends: JSON (gjson) or text
   modbus/                Modbus TCP/RTU reader: direct + range mode, chunking, reconnect;
                          Bus: one connection (TCP device or shared serial port)
-  http/                  HTTP reader: GET/POST, headers/body, JSON (gjson) / text
+  http/                  HTTP reader: GET/POST, headers/body
 internal/transform/      point expressions (expr-lang): compile at startup, Apply per poll
 internal/httpreq/        outgoing HTTP requests: headers, URLs without secrets, redirects
 internal/output/         Writer interface
@@ -117,7 +118,8 @@ app               → clock, config, spool, status, datasource{,/modbus,/http},
 transform         → datasource, expr-lang/expr
 datasource/poll   → clock, datasource, zerolog
 datasource/modbus → clock, datasource{,/poll}, simonvetter/modbus
-datasource/http   → clock, datasource{,/poll}, gjson, httpreq
+datasource/http   → clock, datasource{,/payload,/poll}, httpreq
+datasource/payload → datasource, gjson, zerolog
 output            → datasource
 output/csv        → clock, datasource
 output/retry      → clock, zerolog

@@ -1,9 +1,10 @@
-package http
+package payload
 
 import (
 	"strings"
 	"testing"
 
+	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -91,8 +92,8 @@ func TestConvertAndScaleAllTypes(t *testing.T) {
 
 func TestExtractValueUnknownResponseType(t *testing.T) {
 	t.Parallel()
-	r := &Reader{settings: Settings{ResponseType: "xml"}}
-	_, err := r.extractValue([]byte("<a/>"), Point{})
+	p := NewParser("meter", "xml", nil, zerolog.Nop())
+	_, err := p.value([]byte("<a/>"), Point{})
 	assert.ErrorContains(t, err, "unknown response type: xml")
 }
 
@@ -220,4 +221,34 @@ func TestJSONStringsAreCleaned(t *testing.T) {
 	long := `{"s": "` + strings.Repeat("x", maxStringSize+1) + `"}`
 	_, err = extractJSONValue([]byte(long), Point{JSONPath: "s", Type: "string", Scale: 1})
 	assert.ErrorContains(t, err, "longer than")
+}
+
+// JSON is checked before gjson reads it: a byte order mark is dropped, broken JSON is
+// an error, and a ".." path reads JSON Lines. Text is taken as it is.
+func TestCheck(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name, format, path, body string
+		want                     string
+		wantErr                  bool
+	}{
+		{name: "byte order mark", format: "json", body: "\xef\xbb\xbf{}", want: "{}"},
+		{name: "cut off", format: "json", body: `{"v": 1`, wantErr: true},
+		{name: "lines", format: "json", path: "..1.v", body: "{}\n{}", want: "{}\n{}"},
+		{name: "broken line", format: "json", path: "..1.v", body: "{}\n{", wantErr: true},
+		{name: "text", format: "text", body: "{", want: "{"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			p := NewParser("meter", tt.format, []Point{{JSONPath: tt.path}}, zerolog.Nop())
+			got, err := p.Check([]byte(tt.body))
+			if tt.wantErr {
+				assert.ErrorContains(t, err, "not valid JSON")
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, string(got))
+		})
+	}
 }
