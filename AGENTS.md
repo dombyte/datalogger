@@ -345,7 +345,8 @@ deadline (drain or hard).
   `topic` on the `mqtt` block is the default of the points; a point's own wins. Wildcards
   and `$share/` are rejected. No `poll_interval` or `timeout`.
 - Subscribes with QoS 1 and retain handling 2 (no retained messages); a message flagged
-  retained is dropped anyway.
+  retained is dropped anyway. Messages are taken as soon as the connection is up, also
+  before the SUBACK: a broker may send them first, and unread ones would hold it up.
 - One message is one batch with the points of its topic, stamped when it arrives. An
   `expr` sees only those points. Values are extracted like HTTP (package `payload`):
   with `json_path` from the JSON payload, without one the whole payload as text. A point

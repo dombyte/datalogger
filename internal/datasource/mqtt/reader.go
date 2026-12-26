@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/eclipse/paho.golang/paho"
@@ -198,6 +199,8 @@ func (r *Reader) session(ctx context.Context, data chan<- []datasource.DataPoint
 	sessionCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	messages := make(chan message)
+	var subscribing sync.WaitGroup
+	defer subscribing.Wait() // after the disconnect, which ends a pending subscribe
 	session, err := r.dialer.Dial(ctx, func(topic string, body []byte) {
 		select {
 		case messages <- message{topic: topic, body: body, received: r.clock.Now().UTC()}:
@@ -211,16 +214,16 @@ func (r *Reader) session(ctx context.Context, data chan<- []datasource.DataPoint
 	// disconnect.
 	defer r.disconnect(session, cancel)
 
-	if err := r.subscribe(ctx, session); err != nil {
-		return fmt.Errorf("subscribe: %w", err)
-	}
-	r.report(nil)
-	return r.receive(ctx, session, messages, data)
+	// Messages may arrive before the broker confirms the subscription; one that is not
+	// taken would hold up the confirmation.
+	subscribed, lasting := make(chan error, 1), r.failures.Lasting()
+	subscribing.Go(func() { subscribed <- r.subscribe(ctx, session, lasting) })
+	return r.receive(ctx, session, subscribed, messages, data)
 }
 
 // subscribe subscribes to the topics. A rejected topic is logged and the others are
-// read; it fails if none was accepted.
-func (r *Reader) subscribe(ctx context.Context, session Session) error {
+// read; it fails if none was accepted. A lasting run of failures logs success at debug.
+func (r *Reader) subscribe(ctx context.Context, session Session, lasting bool) error {
 	request := r.subscription()
 	ack, err := session.Subscribe(ctx, request)
 	if err != nil && ack == nil {
@@ -235,7 +238,7 @@ func (r *Reader) subscribe(ctx context.Context, session Session) error {
 	}
 	// A broker that keeps dropping the connection is not announced every time.
 	level := zerolog.InfoLevel
-	if r.failures.Lasting() {
+	if lasting {
 		level = zerolog.DebugLevel
 	}
 	r.logger.WithLevel(level).Int("topics", accepted).Msg("Subscribed to MQTT topics")
@@ -267,11 +270,12 @@ func (r *Reader) subscription() *paho.Subscribe {
 	return s
 }
 
-// receive forwards the points of every message until the connection is lost or ctx
-// ends.
+// receive forwards the points of every message until the subscription fails, the
+// connection is lost or ctx ends.
 func (r *Reader) receive(
 	ctx context.Context,
 	session Session,
+	subscribed <-chan error,
 	messages <-chan message,
 	data chan<- []datasource.DataPoint,
 ) error {
@@ -283,12 +287,22 @@ func (r *Reader) receive(
 			return ctx.Err()
 		case <-session.Done():
 			return errConnectionLost
+		case err := <-subscribed:
+			if err != nil {
+				return fmt.Errorf("subscribe: %w", err)
+			}
+			r.report(nil)
 		case m := <-messages:
 			received = true
-			if points := r.parse(m); len(points) > 0 {
-				data <- points
-			}
+			r.forward(m, data)
 		}
+	}
+}
+
+// forward sends the points of a message, if it has any.
+func (r *Reader) forward(m message, data chan<- []datasource.DataPoint) {
+	if points := r.parse(m); len(points) > 0 {
+		data <- points
 	}
 }
 
