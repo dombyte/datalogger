@@ -443,7 +443,8 @@ deadline (drain or hard).
   immediate, the backoff is reset by the next successful publish). A message the broker
   rejects with an error reason code (e.g. ACL) is logged and the session kept. Points
   that arrive while no connection is possible are **dropped**; the count is logged on
-  the next successful connect.
+  the next successful connect. Failed connects and publishes in a row are logged like
+  failed polls: two warnings, one error, then debug.
 - Publishing: with QoS 1/2 the points of a poll are published in parallel (at most 64
   waiting for their acknowledgement; the broker's receive maximum may limit them more),
   so a poll costs about one round trip, not one per point. The next poll starts when

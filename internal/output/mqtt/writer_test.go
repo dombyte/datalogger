@@ -1,6 +1,7 @@
 package mqtt_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -472,4 +473,32 @@ func TestPublishesHomeAssistantDiscovery(t *testing.T) {
 	on := configs["homeassistant/binary_sensor/logger/meter_1_on/config"]
 	assert.Equal(t, "{{ 'ON' if value_json.value else 'OFF' }}", on["value_template"])
 	assert.NotContains(t, on, "unit_of_measurement")
+}
+
+// Regression: every failed reconnect to a broker that is down was logged as an error.
+func TestLogsALastingOutageOnce(t *testing.T) {
+	t.Parallel()
+	dialer := mocks.NewMockDialer(t)
+	dialer.EXPECT().Dial(mock.Anything).Return(nil, errors.New("refused"))
+	clk := clocktest.NewFake(start)
+	var logs bytes.Buffer
+	w, err := mqtt.New(mqtt.Deps{
+		Settings: mqtt.Settings{Name: "broker", Topic: "logger"},
+		Dialer:   dialer, Clock: clk, Log: zerolog.New(&logs),
+	})
+	require.NoError(t, err)
+	input := make(chan []datasource.DataPoint)
+	done := w.Start(context.Background(), input)
+	for range 5 {
+		input <- []datasource.DataPoint{{DeviceName: "pv", PointName: "power", Value: 1.0}}
+		input <- nil // taken once the poll before it is done
+		clk.Advance(time.Minute)
+	}
+	close(input)
+	for err := range done {
+		require.NoError(t, err)
+	}
+	assert.Equal(t, 2, strings.Count(logs.String(), `"level":"warn"`))
+	assert.Equal(t, 1, strings.Count(logs.String(), `"level":"error"`))
+	assert.Contains(t, logs.String(), `"level":"debug"`)
 }
