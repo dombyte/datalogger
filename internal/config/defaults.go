@@ -40,19 +40,13 @@ func (c *Config) applyDefaults() {
 	}
 }
 
-// applyDefaults fills in the timeout, the point scale, the HTTP method and the response
-// type.
+// applyDefaults fills in the timeout, the point settings, the HTTP method and the
+// response type.
 func (d *Device) applyDefaults() {
-	// Without a timeout a hanging device would block its poll loop forever.
-	if d.Timeout == 0 {
-		d.Timeout = min(max(d.PollInterval, minDefaultTimeout), maxDefaultTimeout)
-	}
+	d.applyTimeout()
 
 	for i := range d.Points {
-		// A scale of 0 would turn every value into the offset, so 0 means "not set".
-		if d.Points[i].Scale == 0 {
-			d.Points[i].Scale = 1
-		}
+		d.Points[i].applyDefaults(d.Type)
 	}
 
 	if m := d.Modbus; m != nil && strings.HasPrefix(m.Address, rtuScheme) {
@@ -61,6 +55,38 @@ func (d *Device) applyDefaults() {
 
 	if d.HTTP != nil {
 		d.HTTP.applyDefaults()
+	}
+	if d.MQTT != nil {
+		d.applyTopic()
+	}
+}
+
+// applyTimeout fills in the timeout of a polled device: without one a hanging device
+// would block its poll loop forever. MQTT devices are not polled.
+func (d *Device) applyTimeout() {
+	if d.Timeout == 0 && d.Type != "mqtt" {
+		d.Timeout = min(max(d.PollInterval, minDefaultTimeout), maxDefaultTimeout)
+	}
+}
+
+// applyTopic gives every point without a topic the one of the device.
+func (d *Device) applyTopic() {
+	for i := range d.Points {
+		if d.Points[i].Topic == "" {
+			d.Points[i].Topic = d.MQTT.Topic
+		}
+	}
+}
+
+// applyDefaults fills in the register count of a Modbus point and the scale.
+func (p *Point) applyDefaults(deviceType string) {
+	// The type says how many registers a value spans.
+	if deviceType == "modbus" && p.Count == 0 {
+		p.Count, _ = modbusRegisterCount(p.Type) // 0 for a type validation rejects
+	}
+	// A scale of 0 would turn every value into the offset, so 0 means "not set".
+	if p.Scale == 0 {
+		p.Scale = 1
 	}
 }
 

@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	nethttp "net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -558,6 +560,26 @@ func TestStatusReportsStalledOutput(t *testing.T) {
 	assert.Zero(t, a.Status().Outputs[0].StalledSeconds)
 }
 
+// Status shows the failed polls of a device in a row until one succeeds.
+func TestStatusReportsDeviceFailures(t *testing.T) {
+	t.Parallel()
+	r := dsmocks.NewMockDeviceReader(t)
+	r.EXPECT().Name().Return("meter")
+	a := newApp([]source{{reader: r, transform: noTransform(t)}}, nil, zerolog.Nop(), clock.Real{})
+
+	s := a.sources[0].state
+	s.report(errors.New("timeout"))
+	s.report(errors.New("refused"))
+	d := a.Status().Devices[0]
+	assert.Equal(t, int64(2), d.Failures)
+	assert.Equal(t, "refused", d.LastError)
+
+	s.report(nil)
+	d = a.Status().Devices[0]
+	assert.Zero(t, d.Failures)
+	assert.Empty(t, d.LastError)
+}
+
 // An output with a spool loses no poll while its writer takes nothing: its queue of one
 // poll is full, the rest waits on disk and follows in order once the writer reads again.
 func TestSpoolKeepsPollsWhileWriterIsStuck(t *testing.T) {
@@ -629,11 +651,59 @@ func TestCreateSpool(t *testing.T) {
 // reached the disk, so a restart during an outage lost them.
 func TestSpooledOutputKeepsOnlyAFewPollsInMemory(t *testing.T) {
 	t.Parallel()
-	routes, err := createOutputs([]config.Output{{
+	routes, err := createOutputs(&config.Config{Outputs: []config.Output{{
 		Name: "hook", Type: "webhook", BufferSize: 1000,
 		Webhook: &config.WebhookConfig{URL: "http://collector"},
 		Spool:   &config.SpoolConfig{Dir: t.TempDir()},
-	}}, zerolog.Nop(), clock.Real{})
+	}}}, zerolog.Nop(), clock.Real{})
 	require.NoError(t, err)
 	assert.Equal(t, spooledBufferSize, routes[0].bufferSize)
+}
+
+// A Home Assistant value outlives three poll intervals and a timeout, at least a minute.
+func TestExpireAfterFollowsPollInterval(t *testing.T) {
+	t.Parallel()
+	got := expireAfter([]config.Device{
+		{Name: "fast", PollInterval: time.Second, Timeout: 3 * time.Second},
+		{Name: "slow", PollInterval: time.Minute, Timeout: 10 * time.Second},
+		{Name: "pushed", Type: "mqtt"},
+		{
+			Name: "direct", PollInterval: 10 * time.Second, Timeout: 3 * time.Second,
+			Modbus: &config.ModbusConfig{RegisterMode: "direct"},
+			Points: make([]config.Point, 100),
+		},
+	})
+	assert.Equal(t, map[string]time.Duration{
+		"fast": time.Minute, "slow": 190 * time.Second, "direct": 330 * time.Second,
+	}, got)
+}
+
+// -once gives up on a device that does not answer within a minute.
+func TestReadOnceGivesUpAtTheDeadline(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	server := httptest.NewServer(nethttp.HandlerFunc(
+		func(nethttp.ResponseWriter, *nethttp.Request) { <-release }))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) }) // runs before server.Close
+
+	clk := clocktest.NewFake(time.Now())
+	done := make(chan []Reading, 1)
+	go func() {
+		readings, err := ReadOnce(context.Background(), &config.Config{Devices: []config.Device{{
+			Name: "meter", Type: "http", PollInterval: time.Hour, Timeout: time.Hour,
+			HTTP:   &config.HTTPConfig{Address: server.URL, Method: "GET", ResponseType: "text"},
+			Points: []config.Point{{Name: "v", Scale: 1}},
+		}}}, zerolog.Nop(), clk)
+		assert.NoError(t, err)
+		done <- readings
+	}()
+	require.Eventually(t, func() bool { return clk.Waiters() >= 1 },
+		time.Second, time.Millisecond)
+	clk.Advance(onceTimeout)
+
+	readings := <-done
+	require.Len(t, readings, 1)
+	assert.ErrorIs(t, readings[0].Err, errNoPoll)
+	assert.Equal(t, []string{"v"}, readings[0].Missing)
 }

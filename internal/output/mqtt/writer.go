@@ -60,6 +60,9 @@ type Settings struct {
 	// DiscoveryPrefix, if set, turns on Home Assistant discovery: a retained config
 	// message per point below this prefix (usually "homeassistant").
 	DiscoveryPrefix string
+	// ExpireAfter is, per device, how long Home Assistant keeps a value without a new
+	// one before it shows the point as unavailable; a device without one never expires.
+	ExpireAfter map[string]time.Duration
 }
 
 // Deps are the dependencies of a Writer; all are required.

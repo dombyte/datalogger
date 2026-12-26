@@ -32,6 +32,7 @@ func TestPollErrorDoesNotLogSecrets(t *testing.T) {
 	doErr := &url.Error{Op: "Get", URL: address, Err: syscall.ECONNREFUSED}
 
 	r, err := New(Deps{
+		Report: func(error) {},
 		Settings: Settings{
 			Name: "weather", PollInterval: time.Second, Address: address, Method: "GET",
 			ResponseType: "json", Points: []Point{{Name: "t", JSONPath: "t", Scale: 1}},

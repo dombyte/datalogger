@@ -7,12 +7,33 @@ import (
 	"github.com/dombyte/datalogger/internal/status"
 )
 
-// deviceState counts the polls of one device; its router writes it, Status reads it.
+// deviceState counts the polls of one device; its router and its reader write it,
+// Status reads it.
 type deviceState struct {
 	polls    atomic.Int64
-	points   atomic.Int64 // in the last poll
-	lastPoll atomic.Int64 // UnixNano of the last poll, 0 before the first
-	stopped  atomic.Bool  // the reader stopped while the app was running
+	points   atomic.Int64            // in the last poll
+	lastPoll atomic.Int64            // UnixNano of the last poll, 0 before the first
+	stopped  atomic.Bool             // the reader stopped while the app was running
+	failing  atomic.Pointer[failure] // nil while the polls succeed
+}
+
+// failure is the run of failed polls of a device.
+type failure struct {
+	count int64
+	last  string // error of the newest one
+}
+
+// report records the outcome of a poll; only the reader of the device calls it.
+func (d *deviceState) report(err error) {
+	if err == nil {
+		d.failing.Store(nil)
+		return
+	}
+	f := &failure{count: 1, last: err.Error()}
+	if prev := d.failing.Load(); prev != nil {
+		f.count = prev.count + 1
+	}
+	d.failing.Store(f)
 }
 
 // polled records a poll with n points received at t.
@@ -60,6 +81,9 @@ func deviceStatus(s source) status.Device {
 		Polls:   s.state.polls.Load(),
 		Points:  s.state.points.Load(),
 		Stopped: s.state.stopped.Load(),
+	}
+	if f := s.state.failing.Load(); f != nil {
+		d.Failures, d.LastError = f.count, f.last
 	}
 	if last := s.state.lastPoll.Load(); last != 0 {
 		t := time.Unix(0, last).UTC()

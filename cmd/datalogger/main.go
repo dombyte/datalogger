@@ -80,6 +80,7 @@ type cliFlags struct {
 	debug       bool
 	showVersion bool
 	check       bool
+	once        bool
 	logFormat   string
 
 	statusSocket string // "" turns the status socket off
@@ -104,6 +105,9 @@ func parseFlags(name string, args []string, output io.Writer) (cliFlags, error) 
 		"Exit 0 if the running datalogger is healthy, 1 if not (for container healthchecks)")
 	fs.BoolVar(&f.check, "check", false,
 		"Check the configuration (without connecting) and exit: 0 if it is valid, 2 if not")
+
+	fs.BoolVar(&f.once, "once", false,
+		"Poll every device once, print the values and exit without writing to an output")
 
 	if err := fs.Parse(args); err != nil {
 		return f, err
@@ -166,7 +170,8 @@ func main() {
 // run starts the datalogger with args (program name first) and returns the exit code:
 // 0 after a clean shutdown, 2 for a configuration that can never run, 1 if startup
 // fails otherwise, a component stops on its own, a writer fails or the shutdown
-// deadline passes. It returns after SIGINT or SIGTERM.
+// deadline passes. It returns after SIGINT or SIGTERM, with -once after one poll of
+// every device (see once).
 func run(args []string, stdout, stderr io.Writer) int {
 	f, code, ok := flagsOrExit(args, stdout, stderr)
 	if !ok {
@@ -188,6 +193,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	if f.check {
 		return check(cfg, logger, stdout)
+	}
+
+	if f.once {
+		return once(cfg, logger, stdout)
 	}
 
 	return start(cfg, f.statusSocket, logger)

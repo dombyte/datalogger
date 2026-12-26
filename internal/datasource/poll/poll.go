@@ -12,17 +12,6 @@ import (
 	"github.com/dombyte/datalogger/internal/datasource"
 )
 
-const (
-	// Backoff after failed polls: starts at initialBackoff and doubles up to maxBackoff.
-	initialBackoff = 100 * time.Millisecond
-	maxBackoff     = 30 * time.Second
-	backoffFactor  = 2
-
-	// errorAfterFailures is the number of failed polls in a row from which a failure is
-	// logged at error; single failures that the next poll recovers from are warnings.
-	errorAfterFailures = 3
-)
-
 // Loop polls one device; all fields are required. It is used by one goroutine.
 type Loop struct {
 	Interval time.Duration
@@ -32,9 +21,11 @@ type Loop struct {
 	Poll func(ctx context.Context) ([]datasource.DataPoint, error)
 	// Failed lets the reader drop a broken connection after a failed poll.
 	Failed func(err error)
+	// Report gets the outcome of every poll (nil on success), after its points were
+	// sent. A poll cancelled by shutdown has none.
+	Report func(err error)
 
-	failCount int
-	backoff   time.Duration
+	failures Failures
 }
 
 // Run polls at once and on every tick until ctx is cancelled. After a failed poll the
@@ -57,9 +48,9 @@ func (l *Loop) Run(ctx context.Context, data chan<- []datasource.DataPoint) {
 // waitNext waits for the next poll: the backoff after a failed poll, else the next
 // tick. It returns false when ctx ends first.
 func (l *Loop) waitNext(ctx context.Context, ticker clock.Ticker) bool {
-	if l.backoff > 0 {
-		l.Log.Debug().Stringer("wait", l.backoff).Msg("Waiting before retry after a failure")
-		if !clock.Sleep(ctx, l.Clock, l.backoff) {
+	if wait := l.failures.Wait(); wait > 0 {
+		l.Log.Debug().Stringer("wait", wait).Msg("Waiting before retry after a failure")
+		if !clock.Sleep(ctx, l.Clock, wait) {
 			return false
 		}
 		// A tick that came during the wait would poll again right after the retry.
@@ -83,10 +74,11 @@ func (l *Loop) waitNext(ctx context.Context, ticker clock.Ticker) bool {
 func (l *Loop) pollOnce(ctx context.Context, data chan<- []datasource.DataPoint) {
 	l.Log.Debug().Msg("Starting poll")
 	points, err := l.Poll(ctx)
+	cancelled := err != nil && ctx.Err() != nil
 	switch {
 	case err == nil:
 		l.succeeded(len(points))
-	case ctx.Err() != nil:
+	case cancelled:
 		l.Log.Debug().Err(err).Msg("Poll cancelled during shutdown")
 	default:
 		l.failed(err)
@@ -94,31 +86,24 @@ func (l *Loop) pollOnce(ctx context.Context, data chan<- []datasource.DataPoint)
 	if len(points) > 0 {
 		data <- points
 	}
+	if !cancelled {
+		l.Report(err)
+	}
 }
 
-// failed grows the backoff and logs the error: a warning until errorAfterFailures polls
-// failed in a row.
+// failed backs off, logs the error and lets the reader react.
 func (l *Loop) failed(err error) {
-	l.failCount++
-	l.backoff = min(max(l.backoff*backoffFactor, initialBackoff), maxBackoff)
-
-	level := zerolog.WarnLevel
-	if l.failCount >= errorAfterFailures {
-		level = zerolog.ErrorLevel
-	}
-	l.Log.WithLevel(level).Err(err).Int("failure_count", l.failCount).
-		Stringer("retry_in", l.backoff).Msg("Poll failed")
+	l.failures.Failed(l.Log, err, "Poll failed",
+		"Poll keeps failing, further failures are logged at debug")
 	l.Failed(err)
 }
 
 // succeeded resets the backoff and logs a recovery at info.
 func (l *Loop) succeeded(points int) {
-	if l.failCount > 0 {
-		l.Log.Info().Int("failures", l.failCount).Int("points", points).
+	if failures := l.failures.Reset(); failures > 0 {
+		l.Log.Info().Int("failures", failures).Int("points", points).
 			Msg("Poll recovered from previous error")
 	} else {
 		l.Log.Debug().Int("points", points).Msg("Poll completed")
 	}
-	l.failCount = 0
-	l.backoff = 0
 }

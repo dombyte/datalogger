@@ -48,7 +48,9 @@ func settings(address string, points ...http.Point) http.Settings {
 func newHarness(t *testing.T, s http.Settings, client http.Client) *harness {
 	t.Helper()
 	h := &harness{t: t, clock: clocktest.NewFake(start)}
-	r, err := http.New(http.Deps{Settings: s, Client: client, Clock: h.clock, Log: zerolog.Nop()})
+	r, err := http.New(http.Deps{
+		Settings: s, Client: client, Clock: h.clock, Log: zerolog.Nop(), Report: func(error) {},
+	})
 	require.NoError(t, err)
 	h.reader = r
 	t.Cleanup(h.stop)
@@ -124,27 +126,34 @@ func TestNewChecksDependencies(t *testing.T) {
 	t.Parallel()
 	point := http.Point{Name: "p", JSONPath: "p", Scale: 1}
 
-	_, err := http.New(http.Deps{Settings: settings("http://x", point), Clock: clocktest.NewFake(start)})
+	_, err := http.New(http.Deps{
+		Report: func(error) {}, Settings: settings("http://x", point), Clock: clocktest.NewFake(start),
+	})
 	assert.ErrorIs(t, err, http.ErrMissingDependency)
 
-	_, err = http.New(http.Deps{Settings: settings("http://x", point), Client: mocks.NewMockClient(t)})
+	_, err = http.New(http.Deps{
+		Report: func(error) {}, Settings: settings("http://x", point), Client: mocks.NewMockClient(t),
+	})
 	assert.ErrorIs(t, err, http.ErrMissingDependency)
 
 	bad := settings("http://x", point)
 	bad.Method = "BAD METHOD"
 	_, err = http.New(http.Deps{
+		Report:   func(error) {},
 		Settings: bad, Client: mocks.NewMockClient(t),
 		Clock: clocktest.NewFake(start),
 	})
 	assert.ErrorIs(t, err, http.ErrInvalidSettings)
 
 	_, err = http.New(http.Deps{
+		Report:   func(error) {},
 		Settings: settings("http://x"), Client: mocks.NewMockClient(t),
 		Clock: clocktest.NewFake(start),
 	})
 	assert.ErrorIs(t, err, http.ErrInvalidSettings, "no points")
 
 	_, err = http.New(http.Deps{
+		Report:   func(error) {},
 		Settings: settings("http://x", http.Point{Name: "p", JSONPath: "p", Type: "int8"}),
 		Client:   mocks.NewMockClient(t), Clock: clocktest.NewFake(start),
 	})
@@ -293,6 +302,7 @@ func TestStopClosesChannels(t *testing.T) {
 func TestName(t *testing.T) {
 	t.Parallel()
 	r, err := http.New(http.Deps{
+		Report:   func(error) {},
 		Settings: settings("http://device", http.Point{Name: "v", JSONPath: "v", Scale: 1}),
 		Client:   mocks.NewMockClient(t), Clock: clocktest.NewFake(start),
 	})

@@ -1,4 +1,4 @@
-package http
+package payload
 
 import (
 	"bytes"
@@ -13,15 +13,8 @@ import (
 func TestMissingPointWarnsOnceUntilItIsBack(t *testing.T) {
 	t.Parallel()
 	var logs bytes.Buffer
-	r := &Reader{
-		settings: Settings{
-			Name:         "spine",
-			ResponseType: "json",
-			Points:       []Point{{Name: "freq", JSONPath: "freq", Scale: 1}},
-		},
-		logger:       zerolog.New(&logs).Level(zerolog.InfoLevel),
-		failedPoints: make(map[string]bool),
-	}
+	p := NewParser("spine", "json", []Point{{Name: "freq", JSONPath: "freq", Scale: 1}},
+		zerolog.New(&logs).Level(zerolog.InfoLevel))
 	levels := func() []string {
 		var out []string
 		for line := range strings.Lines(logs.String()) {
@@ -35,12 +28,12 @@ func TestMissingPointWarnsOnceUntilItIsBack(t *testing.T) {
 	}
 
 	for range 3 {
-		assert.Empty(t, r.parsePoints([]byte(`{"a_freq": 50}`), time.Time{}))
+		assert.Empty(t, p.Parse([]byte(`{"a_freq": 50}`), time.Time{}))
 	}
 	assert.Equal(t, []string{"warn"}, levels(), "one warning for three failed polls")
 
-	assert.Len(t, r.parsePoints([]byte(`{"freq": 50}`), time.Time{}), 1)
-	r.parsePoints([]byte(`{}`), time.Time{})
+	assert.Len(t, p.Parse([]byte(`{"freq": 50}`), time.Time{}), 1)
+	p.Parse([]byte(`{}`), time.Time{})
 	assert.Equal(t, []string{"warn", "info", "warn"}, levels(),
 		"back at info, then a new warning when it fails again")
 }

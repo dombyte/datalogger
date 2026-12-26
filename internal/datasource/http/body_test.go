@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dombyte/datalogger/internal/clock/clocktest"
+	"github.com/dombyte/datalogger/internal/datasource/payload"
 )
 
 // countingBody records how much of the body was read and whether it was closed.
@@ -36,6 +37,7 @@ func (b *countingBody) Close() error {
 func bodyReader(t *testing.T, resp *http.Response) *Reader {
 	t.Helper()
 	r, err := New(Deps{
+		Report: func(error) {},
 		Settings: Settings{
 			Name: "meter", PollInterval: time.Second, Address: "http://device", Method: "GET",
 			ResponseType: "json", Points: []Point{{Name: "v", JSONPath: "v", Scale: 1}},
@@ -107,6 +109,7 @@ func TestNewRejectsAddressWithoutSchemeOrHost(t *testing.T) {
 	t.Parallel()
 	for _, address := range []string{"192.168.1.5/api", "device:80", "ftp://device", "http://"} {
 		_, err := New(Deps{
+			Report: func(error) {},
 			Settings: Settings{
 				Name: "meter", PollInterval: time.Second, Address: address, Method: "GET",
 				ResponseType: "json", Points: []Point{{Name: "v", JSONPath: "v", Scale: 1}},
@@ -127,7 +130,8 @@ func TestJSONLines(t *testing.T) {
 		r := bodyReader(t, &http.Response{
 			StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)),
 		})
-		r.settings.Points = []Point{{Name: "v", JSONPath: "..1.v", Scale: 1}}
+		points := []Point{{Name: "v", JSONPath: "..1.v", Scale: 1}}
+		r.parser = payload.NewParser("meter", "json", points, zerolog.Nop())
 		_, err := r.poll(context.Background())
 		assert.Equal(t, wantErr, err != nil, "%q: %v", body, err)
 	}

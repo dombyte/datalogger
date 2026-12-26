@@ -157,7 +157,40 @@ func (c *Config) validateOutputs(devices map[string]map[string]bool) error {
 			return err
 		}
 	}
-	return c.validateCSVFiles()
+	return errors.Join(c.validateCSVFiles(), c.validateMQTTLoops())
+}
+
+// validateMQTTLoops checks that no point of an MQTT device reads the topic an MQTT
+// output of the same broker publishes it to: every message would cause the next one.
+func (c *Config) validateMQTTLoops() error {
+	for _, d := range c.Devices {
+		if d.Type != "mqtt" {
+			continue
+		}
+		for _, o := range c.Outputs {
+			if err := o.validateNoLoop(d); err != nil {
+				return fmt.Errorf("output %s: %w", o.Name, err)
+			}
+		}
+	}
+	return nil
+}
+
+// validateNoLoop checks the points of the MQTT device d that the output publishes.
+func (o *Output) validateNoLoop(d Device) error {
+	if o.Type != "mqtt" || o.Mqtt.Address != d.MQTT.Address ||
+		!slices.Contains(o.Devices, d.Name) {
+		return nil
+	}
+	for _, p := range d.Points {
+		entry := d.Name + pathSeparator + p.Name
+		published := o.Mqtt.Topic + pathSeparator + entry
+		if p.Topic == published && !slices.Contains(o.ExcludePoints, entry) {
+			return fmt.Errorf("point %s reads %s, where this output publishes it (a loop)",
+				entry, published)
+		}
+	}
+	return nil
 }
 
 // validateCSVFiles checks that no two CSV outputs write the same file: both would
@@ -294,6 +327,7 @@ func (d *Device) Validate() error {
 	err := validateTypeBlock(d.Type, map[string]bool{
 		"modbus": d.Modbus != nil,
 		"http":   d.HTTP != nil,
+		"mqtt":   d.MQTT != nil,
 	})
 	if err != nil {
 		return err
@@ -307,6 +341,8 @@ func (d *Device) Validate() error {
 		return d.Modbus.Validate()
 	case "http":
 		return d.HTTP.Validate()
+	case "mqtt":
+		return d.MQTT.Validate()
 	default:
 		return fmt.Errorf("unknown device type: %s", d.Type)
 	}
@@ -318,12 +354,8 @@ func (d *Device) validateCommon() error {
 		return errors.New("type required")
 	}
 
-	if d.PollInterval <= 0 {
-		return errors.New("poll_interval must be positive")
-	}
-
-	if d.Timeout <= 0 {
-		return errors.New("timeout must be positive")
+	if err := d.validateTiming(); err != nil {
+		return err
 	}
 
 	if len(d.Points) == 0 {
@@ -331,6 +363,30 @@ func (d *Device) validateCommon() error {
 	}
 
 	return d.validatePoints()
+}
+
+// validateTiming checks poll_interval and timeout: required for a polled device, not
+// allowed for an MQTT device, which would ignore them.
+func (d *Device) validateTiming() error {
+	switch {
+	case d.Type == "mqtt" && (d.PollInterval != 0 || d.Timeout != 0):
+		return errors.New("poll_interval and timeout are not used by type mqtt")
+	case d.Type == "mqtt":
+		return nil
+	case d.PollInterval <= 0:
+		return errors.New("poll_interval must be positive")
+	case d.Timeout <= 0:
+		return errors.New("timeout must be positive")
+	}
+	return nil
+}
+
+// Validate checks the broker address; the client checks its scheme.
+func (m *MQTTSource) Validate() error {
+	if m.Address == "" {
+		return errors.New("address required")
+	}
+	return nil
 }
 
 // Validate validates Modbus configuration.

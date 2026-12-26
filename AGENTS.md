@@ -15,10 +15,10 @@ and fixed in their own `refactor/` or `fix/` branches, not inside feature work.
 
 ## 1. Project Overview
 
-Datalogger polls **devices** and forwards every reading to one or more **outputs**.
+Datalogger polls or subscribes to **devices** and forwards every reading to one or more **outputs**.
 
 - **Inputs:** Modbus TCP/RTU (direct or range register reads), HTTP APIs (JSON via gjson
-  paths, or the whole body as text).
+  paths, or the whole body as text), MQTT v5 topics (values like HTTP).
 - **Outputs:** InfluxDB 3.x, MQTT, CSV files (with age-based rotation), a read-only HTTP
   API with the latest value of every point, a webhook that pushes readings as JSON to an
   HTTP endpoint.
@@ -28,7 +28,7 @@ Datalogger polls **devices** and forwards every reading to one or more **outputs
   copied to that output, except the points it lists in `exclude_points`.
 - **Timestamps** are taken when the data is received from the device (not when the poll
   starts), in UTC: per read in Modbus direct mode; one per poll in Modbus range mode (its
-  last chunk) and for HTTP (the response).
+  last chunk) and for HTTP (the response). MQTT: one per message, when it arrives.
 - **Runtime:** a single binary configured by one YAML file (`-config`), no database of its
   own; the only HTTP server is the optional `api` output. Shipped as binaries, `.deb`/
   `.rpm` packages with a systemd service and a multi-arch `scratch` image on ghcr.io.
@@ -48,6 +48,7 @@ go tool mockery                                           # regenerate mocks (.m
 make build                                                # ./datalogger with version info (ldflags)
 ./datalogger -config config.yaml [-debug]                 # run; -version prints build info
 ./datalogger -check -config config.yaml                   # validate (app.Check), exit 0 or 2
+./datalogger -once -config config.yaml                    # poll each device once (app.ReadOnce)
 docker compose -f docker-compose.dev.yaml up --build      # local image with ./config.yaml, ./test-dump
 ```
 
@@ -78,11 +79,14 @@ internal/clock/          Clock interface (Now, tickers, After) + Sleep; clocktes
 internal/status/         status snapshot, health rule, Unix socket server and client
 internal/spool/          store and forward of an output: polls on disk while it is down
 internal/datasource/     DataPoint type, DeviceReader interface
-  poll/                  poll loop of the readers: send, backoff, failure log
+  poll/                  poll loop of the readers: send, backoff, failure log (Failures)
+  mqtt/                  MQTT v5 input: subscribes, one batch per message, reconnect
+  payload/               points from what a device sends: JSON (gjson) or text
   modbus/                Modbus TCP/RTU reader: direct + range mode, chunking, reconnect;
                          Bus: one connection (TCP device or shared serial port)
-  http/                  HTTP reader: GET/POST, headers/body, JSON (gjson) / text
+  http/                  HTTP reader: GET/POST, headers/body
 internal/transform/      point expressions (expr-lang): compile at startup, Apply per poll
+internal/mqttconn/       MQTT v5 connections (TCP/TLS), shared by reader and writer
 internal/httpreq/        outgoing HTTP requests: headers, URLs without secrets, redirects
 internal/output/         Writer interface
   retry/                 retries of a batch until the endpoint accepts it
@@ -111,20 +115,24 @@ Imports (paths below `internal/`):
 
 ```
 cmd/datalogger    → app, clock, config, status
-app               → clock, config, spool, status, datasource{,/modbus,/http},
-                    output{,/csv,/influxdb,/mqtt,/api,/webhook}, transform
+app               → clock, config, mqttconn, spool, status, transform,
+                    datasource{,/modbus,/http,/mqtt,/payload},
+                    output{,/csv,/influxdb,/mqtt,/api,/webhook}
 transform         → datasource, expr-lang/expr
 datasource/poll   → clock, datasource, zerolog
 datasource/modbus → clock, datasource{,/poll}, simonvetter/modbus
-datasource/http   → clock, datasource{,/poll}, gjson, httpreq
+datasource/http   → clock, datasource{,/payload,/poll}, httpreq
+datasource/payload → datasource, gjson, zerolog
+datasource/mqtt   → clock, datasource{,/payload,/poll}, mqttconn, paho.golang
 output            → datasource
 output/csv        → clock, datasource
 output/retry      → clock, zerolog
 output/influxdb   → clock, datasource, output/retry, influxdb3-go, httpreq
-output/mqtt       → clock, datasource, paho.golang
+output/mqtt       → clock, datasource, mqttconn, paho.golang
 output/api        → clock, datasource
 output/webhook    → clock, datasource, output/retry, httpreq
 httpreq           → stdlib only
+mqttconn          → paho.golang
 config            → viper
 status            → zerolog
 spool             → clock, datasource, zerolog
@@ -214,9 +222,12 @@ DeviceReader.Start ──data channel (unbuffered, one []DataPoint per poll)─�
   and Modbus exceptions keep a TCP connection (three timeouts in a row redial it); a serial port is reopened after a timeout
   (section 7); HTTP closes idle connections on every transport error (`net.Error`)
   and truncated bodies (status and parse errors do not). A reader never stops because of
-  read errors. A failed poll is logged once, with `failure_count` and the backoff
-  (`retry_in`): as a warning, from the third failure in a row as an error; the first
-  successful poll after it logs the recovery at info (`failures`, `points`).
+  read errors. A failed poll is logged with `failure_count` and the backoff
+  (`retry_in`): the first two in a row as warnings, the third as one error, further ones
+  at debug, so a device that is off does not fill the log; the first successful poll
+  after it logs the recovery at info (`failures`, `points`). The reader reports the outcome
+  of every poll (`Report` in its `Deps`, after the points are sent, not for a poll cancelled
+  by shutdown); the status shows `failures` and `last_error` until a poll succeeds.
 - Write errors are handled inside the writer (InfluxDB and webhook: transient errors are
   retried until the batch is written, other errors drop it; MQTT/CSV: log and continue
   with the next point).
@@ -244,6 +255,11 @@ DeviceReader.Start ──data channel (unbuffered, one []DataPoint per poll)─�
    busy at that point is not waited for. A hard deadline of **8 s** (below Docker's
    10 s stop timeout) is the backstop; after it the process exits 1. There is no
    second-signal force mode: a second signal is ignored, the deadlines are the force.
+
+`-once` (`app.ReadOnce`) builds only the buses, readers and transformers, never an
+output, and binds no status socket. Each device ends with the outcome of its first poll
+(one minute at most, or SIGINT), and the values are printed to stdout. Exit 0 if every
+device delivered every point, else 1 (2 for an invalid configuration).
 
 Exit codes: 0 after a clean shutdown; 2 for a configuration that can never run (bad
 flags, a config that does not load, a setting a library rejects: `app.ErrInvalidConfig`;
@@ -284,9 +300,10 @@ deadline (drain or hard).
 - Types: `int16`, `uint16`, `int32`, `uint32`, `float32`, `int64`, `uint64`, `float64`,
   `bool`, `string` (others are rejected by validation); numbers: value = raw × `scale` +
   `offset`, always delivered as float64 (64-bit integers above 2^53 lose their last
-  digits). `scale` defaults to 1 (an explicit 0 is treated as unset). 32-bit types need
-  `count: 2`, 64-bit types `count: 4`; a smaller count is rejected by validation, as is
-  a `count` above 125 or registers past 65535. `string` reads `count` registers, two
+  digits). `scale` defaults to 1 (an explicit 0 is treated as unset). Without
+  `count` a point reads what its type needs (16-bit and `bool` 1, 32-bit 2, 64-bit 4,
+  `string` 1); a smaller explicit count is rejected by validation, as is a `count` above
+  125 or registers past 65535. `string` reads `count` registers, two
   characters each (high byte first), up to the first NUL, trimmed and without control
   characters; it is never scaled.
 - **Byte order** (`byte_order` on the `modbus` block as the device default, per point
@@ -321,6 +338,27 @@ deadline (drain or hard).
   single client), with the largest timeout of its devices; validation requires the
   option on all devices of the address or on none. Otherwise TCP devices keep one
   connection each.
+
+### MQTT reader
+- `address` as for the MQTT writer; `username`, `password`, `insecure` optional; a random
+  client ID (`datalogger-<8 chars>`), so `-once` does not disconnect the running service.
+  `topic` on the `mqtt` block is the default of the points; a point's own wins. Wildcards
+  and `$share/` are rejected. No `poll_interval` or `timeout`.
+- Subscribes with QoS 1 and retain handling 2 (no retained messages); a message flagged
+  retained is dropped anyway. Messages are taken as soon as the connection is up, also
+  before the SUBACK: a broker may send them first, and unread ones would hold it up.
+- One message is one batch with the points of its topic, stamped when it arrives. An
+  `expr` sees only those points. Values are extracted like HTTP (package `payload`):
+  with `json_path` from the JSON payload, without one the whole payload as text. A point
+  that cannot be extracted is warned about once; so is a payload that is not JSON or
+  above 10 MiB. A message is acknowledged when the reader takes it, before it is parsed; one taken at
+  shutdown may be lost. The CONNECT asks the broker to send no packet above 10 MiB.
+- A failed connect or subscribe and a lost connection are reported and logged like failed
+  polls, and retried with the same backoff (100 ms doubling to 30 s). The backoff starts
+  over after a session that delivered a message or lasted 30 s, so a broker that drops
+  every session at once is not redialed every 100 ms. The status is cleared as soon as
+  the subscription succeeds. A rejected topic is logged with its reason code and the others
+  are read; the session fails if the broker accepts none.
 
 ### HTTP reader
 - `method` GET (default) or POST with `body`; `headers` are sent as given (a `Host`
@@ -422,9 +460,13 @@ deadline (drain or hard).
   before the first value of a point on a session, a retained config message (QoS 1) on
   `<prefix>/<sensor|binary_sensor>/<topic>/<device>_<point>/config` (IDs reduced to
   letters, digits, `_` and `-`) names the state topic, `value_template`
-  `{{ value_json.value }}` (bools: `ON`/`OFF`, a binary sensor; only HTTP bools and
+  `{{ value_json.value }}` (bools: `ON`/`OFF`, a binary sensor; only HTTP and MQTT bools and
   `expr` results are bools, a Modbus `bool` is the number 1 or 0), the unit, the
-  availability topic and one Home Assistant device per datalogger device. A failed
+  availability topic and one Home Assistant device per datalogger device. `expire_after`
+  is three poll intervals plus one timeout per request of a poll (Modbus direct mode: per
+  point; range mode: per range), at least 1 min: availability only covers datalogger
+  itself, so without it a dead device would keep its last value. MQTT devices have no
+  interval, so their values do not expire. A failed
   config publish is logged and tried again with the next poll.
 - Topic: `<topic>/<device>/<point>` (`topic` default `datalogger`); payload
   `{"value": …, "unit": "…", "timestamp": "<RFC3339Nano>"}` (NaN/±Inf values are
@@ -553,7 +595,9 @@ deadline (drain or hard).
   closes the connection); Modbus devices on one serial port have the same serial
   settings; a device of an InfluxDB output sends at most 499 points that
   are not excluded (a table holds 500 columns, one of them `time`) and none named
-  `time`; `poll_interval` > 0; `timeout` > 0;
+  `time`; `poll_interval` > 0; `timeout` > 0 (Modbus and HTTP;
+  an MQTT device rejects both and needs a `topic` without wildcards for every point, which
+  must not be where an MQTT output of the same `address` publishes that point);
   Modbus `parity` is N, E or O; `ranges` are only allowed in range mode and each is
   `start-end` with registers 0–65535 and start ≤ end.
 - Every device and output has a `type` and the block of that type, named like it
@@ -564,8 +608,9 @@ deadline (drain or hard).
 - Durations (`durationHook` in `config/duration.go`): a number without a unit is seconds
   (YAML numbers were nanoseconds before); units `ms`, `s`, `min` (or `m`), `h`, also
   combined (`1h30min`); smaller units are rejected.
-- `config.Load` reads the file, fills defaults (`applyDefaults`: device `timeout` = the
-  poll interval, at least 3 s and at most 10 s; point `scale` 1; HTTP method GET and response type json;
+- `config.Load` reads the file, fills defaults (`applyDefaults`: Modbus and HTTP device `timeout` =
+  the poll interval, at least 3 s and at most 10 s; point `scale` 1, Modbus `count` from
+  the type; HTTP method GET and response type json;
   MQTT topic `datalogger` and client ID `logger-<random>`) and then
   runs `Validate()`, which only checks and never changes the config.
 - No environment overrides (see section 8). Secrets (InfluxDB token, MQTT password)
@@ -578,6 +623,12 @@ deadline (drain or hard).
 
 - **Drop instead of block:** a full output channel drops the poll for that output only. A
   stalled output must not stop polling or starve other outputs. Tune with `buffer_size`.
+- **No retained messages in the MQTT input:** a broker replays them on every connect;
+  stamped on arrival, an old value would look like a new reading. A sensor that only
+  publishes on change has no value until its next change.
+- **A `Report` callback for poll outcomes:** readers tell `app` whether a poll (or an MQTT
+  session) worked. The status and `-once` need it, and the data channel only carries
+  points: a failed poll sends nothing.
 - **Receive-time timestamps in UTC:** readings are stamped when the device answered, so
   slow polls do not shift data; UTC matches InfluxDB and keeps CSV unambiguous. A value
   read on its own (Modbus direct mode) keeps its own time, even if that costs InfluxDB
@@ -654,15 +705,17 @@ deadline (drain or hard).
   one would hold the shutdown for up to the device timeout; a reader on a bus stops
   waiting when its context ends.
 - **Health from a status socket, not a heartbeat file:** the process answers
-  `-healthcheck` itself over a Unix socket, so the check proves it is not hung (no
-  answer within 2 s) and sees what is wrong: a component that stopped, or an output
-  whose queue holds polls but has taken none for `status.StallAfter` (5 min; measured
-  between `Status` calls, which the healthcheck makes every 30 s). A device without data
-  is only reported, since a restart does not fix a device that is off. Counters are
-  atomics written by the routers (`deviceState`, `outputState`) and read by `Status`;
-  the queues are created in `newApp`, so `Status` works before and during `Run`. No TCP
-  port and no API output are needed; the image ships an empty `/tmp` (1777) so it runs
-  as any user, and the systemd unit uses its `RuntimeDirectory` (its `/tmp` is private).
+  `-healthcheck` itself over a Unix socket, so the check proves it is not hung (no answer
+  within 2 s) and sees what is wrong: a component that stopped, or an output whose queue
+  holds polls but has taken none for `status.StallAfter` (5 min; measured between `Status`
+  calls, which the healthcheck makes every 30 s). A device without data is only reported
+  (its failed polls in a row and last error, which its reader passes to
+  `deviceState.report` after each poll), since a restart does not fix a device that is
+  off. Counters are atomics written by the routers (`deviceState`, `outputState`) and read
+  by `Status`; the queues are created in `newApp`, so `Status` works before and during
+  `Run`. No TCP port and no API output are needed; the image ships an empty `/tmp` (1777)
+  so it runs as any user, and the systemd unit uses its `RuntimeDirectory` (its `/tmp` is
+  private).
 - **Hand-written fake clock instead of a mock:** `clock.Clock`/`clock.Ticker` are faked by
   `clocktest.Fake`, not by mockery. Tests need time that moves consistently across tickers
   and `After` (`Advance`); call expectations cannot model that.
