@@ -152,7 +152,7 @@ func TestReconnectsAfterFailures(t *testing.T) {
 		h.clock.Advance(time.Minute)
 	}
 
-	assert.ErrorContains(t, <-h.reports, "connect: refused")
+	assert.ErrorIs(t, <-h.reports, refused)
 	retry()
 	assert.ErrorContains(t, <-h.reports, "subscribe: refused")
 	retry()

@@ -208,7 +208,7 @@ func (r *Reader) session(ctx context.Context, data chan<- []datasource.DataPoint
 		}
 	})
 	if err != nil {
-		return fmt.Errorf("connect: %w", err)
+		return err // says which step of the connect failed
 	}
 	// Cancel first: a callback that waits to hand over a message would block the
 	// disconnect.
