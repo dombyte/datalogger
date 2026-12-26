@@ -48,6 +48,7 @@ go tool mockery                                           # regenerate mocks (.m
 make build                                                # ./datalogger with version info (ldflags)
 ./datalogger -config config.yaml [-debug]                 # run; -version prints build info
 ./datalogger -check -config config.yaml                   # validate (app.Check), exit 0 or 2
+./datalogger -once -config config.yaml                    # poll each device once (app.ReadOnce)
 docker compose -f docker-compose.dev.yaml up --build      # local image with ./config.yaml, ./test-dump
 ```
 
@@ -247,6 +248,11 @@ DeviceReader.Start ──data channel (unbuffered, one []DataPoint per poll)─�
    busy at that point is not waited for. A hard deadline of **8 s** (below Docker's
    10 s stop timeout) is the backstop; after it the process exits 1. There is no
    second-signal force mode: a second signal is ignored, the deadlines are the force.
+
+`-once` (`app.ReadOnce`) builds only the buses, readers and transformers, never an
+output, and binds no status socket. Each device ends with the outcome of its first poll
+(one minute at most, or SIGINT), and the values are printed to stdout. Exit 0 if every
+device delivered every point, else 1 (2 for an invalid configuration).
 
 Exit codes: 0 after a clean shutdown; 2 for a configuration that can never run (bad
 flags, a config that does not load, a setting a library rejects: `app.ErrInvalidConfig`;
