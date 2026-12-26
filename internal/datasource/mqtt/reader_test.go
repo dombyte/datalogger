@@ -252,3 +252,33 @@ func TestRejectedTopics(t *testing.T) {
 	h.stop()
 	assert.Contains(t, h.logs.String(), `"topic":"b","reason_code":135`)
 }
+
+// Regression: a broker may send messages before it confirms the subscription. They
+// were not taken until then, which held up the confirmation.
+func TestReadsMessagesWhileSubscribing(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	s, _ := h.session(t)
+	taken := make(chan struct{})
+	s.EXPECT().Subscribe(mock.Anything, mock.Anything).RunAndReturn(
+		func(context.Context, *paho.Subscribe) (*paho.Suback, error) {
+			send := <-h.onMessage
+			send("t", []byte("early"))
+			close(taken)
+			return &paho.Suback{}, nil
+		}).Once()
+	h.start(t, point("p", "t", "", ""))
+
+	select {
+	case batch := <-h.data:
+		assert.Equal(t, map[string]any{"p": "early"}, values(batch))
+	case <-time.After(time.Second):
+		t.Error("the message was not read before the confirmation")
+		h.cancel()
+		h.stop()
+		return
+	}
+	<-taken
+	require.NoError(t, <-h.reports)
+	h.stop()
+}
