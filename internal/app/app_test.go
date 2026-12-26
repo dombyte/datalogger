@@ -649,11 +649,23 @@ func TestCreateSpool(t *testing.T) {
 // reached the disk, so a restart during an outage lost them.
 func TestSpooledOutputKeepsOnlyAFewPollsInMemory(t *testing.T) {
 	t.Parallel()
-	routes, err := createOutputs([]config.Output{{
+	routes, err := createOutputs(&config.Config{Outputs: []config.Output{{
 		Name: "hook", Type: "webhook", BufferSize: 1000,
 		Webhook: &config.WebhookConfig{URL: "http://collector"},
 		Spool:   &config.SpoolConfig{Dir: t.TempDir()},
-	}}, zerolog.Nop(), clock.Real{})
+	}}}, zerolog.Nop(), clock.Real{})
 	require.NoError(t, err)
 	assert.Equal(t, spooledBufferSize, routes[0].bufferSize)
+}
+
+// A Home Assistant value outlives three poll intervals and a timeout, at least a minute.
+func TestExpireAfterFollowsPollInterval(t *testing.T) {
+	t.Parallel()
+	got := expireAfter([]config.Device{
+		{Name: "fast", PollInterval: time.Second, Timeout: 3 * time.Second},
+		{Name: "slow", PollInterval: time.Minute, Timeout: 10 * time.Second},
+	})
+	assert.Equal(t, map[string]time.Duration{
+		"fast": time.Minute, "slow": 190 * time.Second,
+	}, got)
 }

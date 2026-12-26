@@ -122,7 +122,7 @@ func New(cfg *config.Config, log zerolog.Logger, clk clock.Clock) (*App, error) 
 		sources = append(sources, s)
 	}
 
-	outputs, err := createOutputs(cfg.Outputs, log, clk)
+	outputs, err := createOutputs(cfg, log, clk)
 	if err != nil {
 		return nil, err
 	}
@@ -151,17 +151,17 @@ func Check(cfg *config.Config, log zerolog.Logger) error {
 			return fmt.Errorf("%w: device %s: %w", ErrInvalidConfig, d.Name, err)
 		}
 	}
-	return checkOutputs(cfg.Outputs, log)
+	return checkOutputs(cfg, log)
 }
 
 // checkOutputs creates the writers whose construction has no side effects; a CSV file
 // or an API port would be opened. Not started, a writer holds no connection.
-func checkOutputs(outputs []config.Output, log zerolog.Logger) error {
-	for _, o := range outputs {
+func checkOutputs(cfg *config.Config, log zerolog.Logger) error {
+	for _, o := range cfg.Outputs {
 		if o.Type == "csv" || o.Type == "api" {
 			continue
 		}
-		if _, err := createWriter(o, log, clock.Real{}); err != nil {
+		if _, err := createWriter(o, cfg.Devices, log, clock.Real{}); err != nil {
 			return outputError(o, err)
 		}
 	}
@@ -170,13 +170,13 @@ func checkOutputs(outputs []config.Output, log zerolog.Logger) error {
 
 // createOutputs creates the writer of every output with its route.
 func createOutputs(
-	outputs []config.Output,
+	cfg *config.Config,
 	log zerolog.Logger,
 	clk clock.Clock,
 ) ([]outputRoute, error) {
-	routes := make([]outputRoute, 0, len(outputs))
-	for _, o := range outputs {
-		w, err := createWriter(o, log, clk)
+	routes := make([]outputRoute, 0, len(cfg.Outputs))
+	for _, o := range cfg.Outputs {
+		w, err := createWriter(o, cfg.Devices, log, clk)
 		if err != nil {
 			return nil, outputError(o, err)
 		}

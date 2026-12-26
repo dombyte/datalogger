@@ -7,6 +7,7 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/rs/zerolog"
 
@@ -36,6 +37,11 @@ const (
 	// mqttAvailabilityTopic follows the MQTT topic prefix: <topic>/availability carries
 	// "online" or "offline" (retained).
 	mqttAvailabilityTopic = "availability"
+
+	// A Home Assistant value expires after expirePolls poll intervals and one timeout,
+	// at least minExpireAfter, so a slow or failed poll does not make it flicker.
+	expirePolls    = 3
+	minExpireAfter = time.Minute
 )
 
 // rtuFrames reports whether a Modbus address carries RTU frames (a serial port or an
@@ -205,6 +211,7 @@ func createReader(
 // createWriter creates the writer for an output type.
 func createWriter(
 	o config.Output,
+	devices []config.Device,
 	log zerolog.Logger,
 	clk clock.Clock,
 ) (output.Writer, error) {
@@ -224,7 +231,7 @@ func createWriter(
 	case "influxdb":
 		return createInfluxDBWriter(o, log, clk)
 	case "mqtt":
-		return createMQTTWriter(o, log, clk)
+		return createMQTTWriter(o, devices, log, clk)
 	case "api":
 		return createAPIWriter(o, log, clk)
 	case "webhook":
@@ -351,6 +358,7 @@ func createInfluxDBWriter(
 // createMQTTWriter maps an output config onto an MQTT writer and its dialer.
 func createMQTTWriter(
 	o config.Output,
+	devices []config.Device,
 	log zerolog.Logger,
 	clk clock.Clock,
 ) (output.Writer, error) {
@@ -375,11 +383,21 @@ func createMQTTWriter(
 			Retain:            m.Retain,
 			AvailabilityTopic: availability,
 			DiscoveryPrefix:   m.DiscoveryPrefix,
+			ExpireAfter:       expireAfter(devices),
 		},
 		Dialer: dialer,
 		Clock:  clk,
 		Log:    log,
 	})
+}
+
+// expireAfter returns how long Home Assistant keeps a value of each device.
+func expireAfter(devices []config.Device) map[string]time.Duration {
+	out := make(map[string]time.Duration, len(devices))
+	for _, d := range devices {
+		out[d.Name] = max(expirePolls*d.PollInterval+d.Timeout, minExpireAfter)
+	}
+	return out
 }
 
 // createAPIWriter binds the API address and creates the API writer on it.
