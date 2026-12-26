@@ -330,8 +330,9 @@ outputs:
   30 s (`docker ps` shows `healthy`); Docker only marks the container, it does not
   restart it.
 - Logs go to stderr (`docker compose logs -f`, `journalctl -u datalogger -f`). A device
-  that fails is logged once as a warning, from the third failure in a row as an error,
-  and again when it recovers. `-debug` adds per-poll and per-point detail.
+  that fails is logged as a warning, the third failure in a row once as an error (further
+  ones only with `-debug`), and again when it recovers. `-debug` also adds per-poll and
+  per-point detail.
 
 ## Upgrading from v1
 
