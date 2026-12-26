@@ -558,6 +558,26 @@ func TestStatusReportsStalledOutput(t *testing.T) {
 	assert.Zero(t, a.Status().Outputs[0].StalledSeconds)
 }
 
+// Status shows the failed polls of a device in a row until one succeeds.
+func TestStatusReportsDeviceFailures(t *testing.T) {
+	t.Parallel()
+	r := dsmocks.NewMockDeviceReader(t)
+	r.EXPECT().Name().Return("meter")
+	a := newApp([]source{{reader: r, transform: noTransform(t)}}, nil, zerolog.Nop(), clock.Real{})
+
+	s := a.sources[0].state
+	s.report(errors.New("timeout"))
+	s.report(errors.New("refused"))
+	d := a.Status().Devices[0]
+	assert.Equal(t, int64(2), d.Failures)
+	assert.Equal(t, "refused", d.LastError)
+
+	s.report(nil)
+	d = a.Status().Devices[0]
+	assert.Zero(t, d.Failures)
+	assert.Empty(t, d.LastError)
+}
+
 // An output with a spool loses no poll while its writer takes nothing: its queue of one
 // poll is full, the rest waits on disk and follows in order once the writer reads again.
 func TestSpoolKeepsPollsWhileWriterIsStuck(t *testing.T) {

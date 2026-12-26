@@ -225,6 +225,7 @@ func TestReaderSkipsRestWhenPortCannotBeOpened(t *testing.T) {
 	client.EXPECT().Close().Return(nil).Once()
 
 	r, err := modbus.New(modbus.Deps{
+		Report: func(error) {},
 		Settings: settings(
 			modbus.Point{Name: "a", Register: 1, Type: "uint16", Scale: 1},
 			modbus.Point{Name: "b", Register: 2, Type: "uint16", Scale: 1},
@@ -365,6 +366,7 @@ func TestReaderReadsThroughBus(t *testing.T) {
 	client.EXPECT().Close().Return(nil).Once()
 
 	r, err := modbus.New(modbus.Deps{
+		Report:   func(error) {},
 		Settings: settings(modbus.Point{Name: "p", Register: 100, Type: "uint16", Scale: 1}),
 		Dialer:   bus.Dialer(3), Clock: clocktest.NewFake(start), Log: zerolog.Nop(),
 	})

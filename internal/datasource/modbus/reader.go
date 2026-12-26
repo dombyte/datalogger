@@ -55,6 +55,7 @@ type Deps struct {
 	Dialer   Dialer
 	Clock    clock.Clock
 	Log      zerolog.Logger
+	Report   func(error) // the outcome of every poll, see poll.Loop
 }
 
 // Reader polls one Modbus device through its Bus. It connects on the first poll and
@@ -65,6 +66,7 @@ type Reader struct {
 	dialer   Dialer
 	clock    clock.Clock
 	logger   zerolog.Logger
+	report   func(error)
 	ranges   []Range
 	table    Table
 
@@ -87,6 +89,7 @@ func New(d Deps) (*Reader, error) {
 		settings: d.Settings,
 		dialer:   d.Dialer,
 		clock:    d.Clock,
+		report:   d.Report,
 		logger:   d.Log.With().Str("component", "modbus").Str("device", d.Settings.Name).Logger(),
 		table:    tableOf(d.Settings.Points),
 
@@ -119,6 +122,9 @@ func checkDeps(d Deps) error {
 	}
 	if d.Clock == nil {
 		missing = append(missing, "Clock")
+	}
+	if d.Report == nil {
+		missing = append(missing, "Report")
 	}
 	if len(missing) > 0 {
 		return fmt.Errorf("%w: %s", ErrMissingDependency, strings.Join(missing, ", "))
@@ -190,7 +196,7 @@ func (r *Reader) pollLoop(ctx context.Context, dataCh chan<- []datasource.DataPo
 
 	loop := poll.Loop{
 		Interval: r.settings.PollInterval, Clock: r.clock, Log: r.logger,
-		Poll: r.poll, Failed: r.pollFailed,
+		Poll: r.poll, Failed: r.pollFailed, Report: r.report,
 	}
 	loop.Run(ctx, dataCh)
 }

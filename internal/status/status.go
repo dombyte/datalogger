@@ -48,6 +48,10 @@ type Device struct {
 	Points   int64      `json:"points"`    // in the last poll
 	LastPoll *time.Time `json:"last_poll"` // null before the first poll with points
 	Stopped  bool       `json:"stopped"`
+	// Failures counts the failed polls in a row; LastError is the newest one. Both are
+	// empty while the polls succeed.
+	Failures  int64  `json:"failures"`
+	LastError string `json:"last_error,omitempty"`
 }
 
 // Output is the state of one output and its queue.

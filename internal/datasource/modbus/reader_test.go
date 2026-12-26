@@ -51,7 +51,7 @@ func newHarness(t *testing.T, s modbus.Settings) *harness {
 		client: mocks.NewMockClient(t),
 	}
 	r, err := modbus.New(modbus.Deps{
-		Settings: s, Dialer: h.dialer, Clock: h.clock, Log: zerolog.Nop(),
+		Settings: s, Dialer: h.dialer, Clock: h.clock, Log: zerolog.Nop(), Report: func(error) {},
 	})
 	require.NoError(t, err)
 	h.reader = r
@@ -122,6 +122,7 @@ func TestNewChecksDependencies(t *testing.T) {
 
 	point := modbus.Point{Name: "p", Register: 10, Type: "uint16", Scale: 1}
 	valid := modbus.Deps{
+		Report:   func(error) {},
 		Settings: settings(point),
 		Dialer:   mocks.NewMockDialer(t),
 		Clock:    clocktest.NewFake(start),
@@ -537,6 +538,7 @@ func TestPointsReadBeforeShutdownErrorAreDelivered(t *testing.T) {
 func TestNameAndStopBeforeFirstPoll(t *testing.T) {
 	t.Parallel()
 	r, err := modbus.New(modbus.Deps{
+		Report:   func(error) {},
 		Settings: settings(modbus.Point{Name: "p", Register: 1, Type: "uint16", Scale: 1}),
 		Dialer:   mocks.NewMockDialer(t), // never dialed, so nothing to close
 		Clock:    clocktest.NewFake(start),

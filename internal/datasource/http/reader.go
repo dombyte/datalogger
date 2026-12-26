@@ -72,6 +72,7 @@ type Deps struct {
 	Client   Client
 	Clock    clock.Clock
 	Log      zerolog.Logger
+	Report   func(error) // the outcome of every poll, see poll.Loop
 }
 
 // Reader polls one HTTP endpoint.
@@ -80,6 +81,7 @@ type Reader struct {
 	client   Client
 	clock    clock.Clock
 	logger   zerolog.Logger
+	report   func(error)
 
 	failedPoints map[string]bool // points whose last extraction failed
 }
@@ -94,6 +96,9 @@ func New(d Deps) (*Reader, error) {
 	if d.Clock == nil {
 		missing = append(missing, "Clock")
 	}
+	if d.Report == nil {
+		missing = append(missing, "Report")
+	}
 	if len(missing) > 0 {
 		return nil, fmt.Errorf("%w: %s", ErrMissingDependency, strings.Join(missing, ", "))
 	}
@@ -102,6 +107,7 @@ func New(d Deps) (*Reader, error) {
 		settings: d.Settings,
 		client:   d.Client,
 		clock:    d.Clock,
+		report:   d.Report,
 		logger:   d.Log.With().Str("component", "http").Str("device", d.Settings.Name).Logger(),
 
 		failedPoints: make(map[string]bool),
@@ -160,7 +166,7 @@ func (r *Reader) pollLoop(ctx context.Context, dataCh chan<- []datasource.DataPo
 
 	loop := poll.Loop{
 		Interval: r.settings.PollInterval, Clock: r.clock, Log: r.logger,
-		Poll: r.poll, Failed: r.pollFailed,
+		Poll: r.poll, Failed: r.pollFailed, Report: r.report,
 	}
 	loop.Run(ctx, dataCh)
 }

@@ -36,6 +36,7 @@ func (b *countingBody) Close() error {
 func bodyReader(t *testing.T, resp *http.Response) *Reader {
 	t.Helper()
 	r, err := New(Deps{
+		Report: func(error) {},
 		Settings: Settings{
 			Name: "meter", PollInterval: time.Second, Address: "http://device", Method: "GET",
 			ResponseType: "json", Points: []Point{{Name: "v", JSONPath: "v", Scale: 1}},
@@ -107,6 +108,7 @@ func TestNewRejectsAddressWithoutSchemeOrHost(t *testing.T) {
 	t.Parallel()
 	for _, address := range []string{"192.168.1.5/api", "device:80", "ftp://device", "http://"} {
 		_, err := New(Deps{
+			Report: func(error) {},
 			Settings: Settings{
 				Name: "meter", PollInterval: time.Second, Address: address, Method: "GET",
 				ResponseType: "json", Points: []Point{{Name: "v", JSONPath: "v", Scale: 1}},

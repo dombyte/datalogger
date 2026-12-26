@@ -321,7 +321,8 @@ outputs:
 - **Status and health:** the running process answers on a Unix socket
   (`-status-socket`, default `/tmp/datalogger.sock`; the systemd service uses
   `/run/datalogger/datalogger.sock`; `-status-socket ""` turns it off). Each instance on a host needs its own socket.
-  `datalogger -status` prints every device (polls, points, last poll) and output
+  `datalogger -status` prints every device (polls, points, last poll, failed polls in a
+  row and the last error) and output
   (queued polls, dropped points, how long it has taken no data) as JSON.
   `datalogger -healthcheck` exits 0 when healthy and 1 when the process does not answer
   within 2 s, a component has stopped, or an output has held queued polls without

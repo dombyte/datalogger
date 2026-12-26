@@ -144,7 +144,8 @@ func modbusConnSettings(d config.Device) modbus.ConnSettings {
 	}
 }
 
-// createSource creates the reader of a device and the transformer for its points.
+// createSource creates the reader of a device, which reports the outcome of its polls
+// to the state of the source, and the transformer for its points.
 func createSource(
 	d config.Device,
 	lookups map[string]map[int]string,
@@ -152,7 +153,8 @@ func createSource(
 	log zerolog.Logger,
 	clk clock.Clock,
 ) (source, error) {
-	r, err := createReader(d, buses, log, clk)
+	state := &deviceState{}
+	r, err := createReader(d, buses, log, clk, state.report)
 	if err != nil {
 		return source{}, err
 	}
@@ -172,7 +174,7 @@ func createSource(
 	if err != nil {
 		return source{}, err
 	}
-	return source{reader: r, transform: tr}, nil
+	return source{reader: r, transform: tr, state: state}, nil
 }
 
 // createReader creates the reader for a device type.
@@ -181,12 +183,13 @@ func createReader(
 	buses map[string]*modbus.Bus,
 	log zerolog.Logger,
 	clk clock.Clock,
+	report func(error),
 ) (datasource.DeviceReader, error) {
 	switch d.Type {
 	case "modbus":
-		return createModbusReader(d, buses[d.Name], log, clk)
+		return createModbusReader(d, buses[d.Name], log, clk, report)
 	case "http":
-		return createHTTPReader(d, log, clk)
+		return createHTTPReader(d, log, clk, report)
 	default:
 		return nil, fmt.Errorf("unknown device type %q", d.Type)
 	}
@@ -230,6 +233,7 @@ func createModbusReader(
 	bus *modbus.Bus,
 	log zerolog.Logger,
 	clk clock.Clock,
+	report func(error),
 ) (datasource.DeviceReader, error) {
 	m := d.Modbus
 	return modbus.New(modbus.Deps{
@@ -243,6 +247,7 @@ func createModbusReader(
 		Dialer: bus.Dialer(m.SlaveID),
 		Clock:  clk,
 		Log:    log,
+		Report: report,
 	})
 }
 
@@ -271,6 +276,7 @@ func createHTTPReader(
 	d config.Device,
 	log zerolog.Logger,
 	clk clock.Clock,
+	report func(error),
 ) (datasource.DeviceReader, error) {
 	h := d.HTTP
 	points := make([]http.Point, len(d.Points))
@@ -299,6 +305,7 @@ func createHTTPReader(
 		Client: http.NewClient(d.Timeout, h.Insecure),
 		Clock:  clk,
 		Log:    log,
+		Report: report,
 	})
 }
 
