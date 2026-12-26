@@ -2,6 +2,7 @@ package mqttconn
 
 import (
 	"context"
+	"io"
 	"net"
 	"testing"
 
@@ -70,7 +71,8 @@ func TestConnectSendsMaximumPacketSize(t *testing.T) {
 		}
 		got <- cp.Content.(*packets.Connect).Properties
 		_, _ = (&packets.Connack{}).WriteTo(conn)
-		_, _ = packets.ReadPacket(conn) // until the client closes
+		// Until the client hangs up: a keep-alive ping may come before its DISCONNECT.
+		_, _ = io.Copy(io.Discard, conn)
 	}()
 	b, err := New(Settings{Address: listener.Addr().String(), MaxPacketSize: 1024})
 	require.NoError(t, err)
