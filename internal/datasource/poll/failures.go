@@ -47,6 +47,11 @@ func (f *Failures) Wait() time.Duration {
 	return f.wait
 }
 
+// Lasting reports whether the failures are a lasting run, which is logged at debug.
+func (f *Failures) Lasting() bool {
+	return f.count >= errorAfterFailures
+}
+
 // Reset ends the run of failures and returns how many there were.
 func (f *Failures) Reset() int {
 	count := f.count

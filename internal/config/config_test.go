@@ -1077,7 +1077,7 @@ func TestValidatePoints(t *testing.T) {
 		{
 			name:    "modbus json path",
 			device:  modbus(Point{Name: "p", Type: "uint16", JSONPath: "a"}),
-			wantErr: "points[0] p: json_path is an HTTP setting",
+			wantErr: "points[0] p: json_path is an HTTP and MQTT setting",
 		},
 	}
 
@@ -1718,4 +1718,67 @@ func TestDefaultCountFollowsType(t *testing.T) {
 	h := Device{Type: "http", Points: []Point{{Type: "float32"}}}
 	h.applyDefaults()
 	assert.Zero(t, h.Points[0].Count)
+}
+
+// An MQTT device is not polled; its points need a topic of their own or the device's.
+func TestLoadMQTTDevice(t *testing.T) {
+	t.Parallel()
+	mqtt := func(mutate func(*Device)) Device {
+		d := Device{
+			Name: "plug", Type: "mqtt",
+			MQTT:   &MQTTSource{Address: "tcp://broker:1883", Topic: "plug/state"},
+			Points: []Point{{Name: "a"}, {Name: "b", Topic: "plug/power", JSONPath: "w"}},
+		}
+		mutate(&d)
+		d.applyDefaults()
+		return d
+	}
+	ok := mqtt(func(*Device) {})
+	require.NoError(t, ok.Validate())
+	assert.Zero(t, ok.Timeout)
+	assert.Equal(t, "plug/state", ok.Points[0].Topic)
+	assert.Equal(t, "plug/power", ok.Points[1].Topic)
+
+	tests := map[string]func(*Device){
+		"poll_interval and timeout are not used": func(d *Device) { d.PollInterval = 1 },
+		"address required":                       func(d *Device) { d.MQTT.Address = "" },
+		"topic required":                         func(d *Device) { d.MQTT.Topic = "" },
+		"must not contain + or #":                func(d *Device) { d.MQTT.Topic = "plug/#" },
+		"shared subscriptions":                   func(d *Device) { d.MQTT.Topic = "$share/g/t" },
+		"type must be":                           func(d *Device) { d.Points[0].Type = "int8" },
+		"are Modbus settings":                    func(d *Device) { d.Points[0].Register = 1 },
+	}
+	for want, mutate := range tests {
+		d := mqtt(mutate)
+		assert.ErrorContains(t, d.Validate(), want)
+	}
+
+	polled := Device{
+		Name: "m", Type: "http", PollInterval: 1, HTTP: &HTTPConfig{ResponseType: "text"},
+		Points: []Point{{Name: "a", Topic: "t"}},
+	}
+	polled.applyDefaults()
+	assert.ErrorContains(t, polled.Validate(), "topic is an MQTT setting")
+}
+
+// An MQTT device must not read the topic its own point is published to.
+func TestValidateMQTTLoop(t *testing.T) {
+	t.Parallel()
+	cfg := func(address, topic string, exclude ...string) *Config {
+		return &Config{
+			Devices: []Device{{
+				Name: "pv", Type: "mqtt", MQTT: &MQTTSource{Address: "tcp://a:1883"},
+				Points: []Point{{Name: "power", Topic: topic}},
+			}},
+			Outputs: []Output{{
+				Name: "out", Type: "mqtt", Devices: []string{"pv"}, ExcludePoints: exclude,
+				Mqtt: &MqttConfig{Address: address, Topic: "datalogger"},
+			}},
+		}
+	}
+	own := "datalogger/pv/power"
+	assert.ErrorContains(t, cfg("tcp://a:1883", own).validateMQTTLoops(), "a loop")
+	assert.NoError(t, cfg("tcp://b:1883", own).validateMQTTLoops(), "another broker")
+	assert.NoError(t, cfg("tcp://a:1883", "plug").validateMQTTLoops())
+	assert.NoError(t, cfg("tcp://a:1883", own, "pv/power").validateMQTTLoops())
 }

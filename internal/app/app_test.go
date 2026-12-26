@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"net"
+	nethttp "net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -664,8 +666,44 @@ func TestExpireAfterFollowsPollInterval(t *testing.T) {
 	got := expireAfter([]config.Device{
 		{Name: "fast", PollInterval: time.Second, Timeout: 3 * time.Second},
 		{Name: "slow", PollInterval: time.Minute, Timeout: 10 * time.Second},
+		{Name: "pushed", Type: "mqtt"},
+		{
+			Name: "direct", PollInterval: 10 * time.Second, Timeout: 3 * time.Second,
+			Modbus: &config.ModbusConfig{RegisterMode: "direct"},
+			Points: make([]config.Point, 100),
+		},
 	})
 	assert.Equal(t, map[string]time.Duration{
-		"fast": time.Minute, "slow": 190 * time.Second,
+		"fast": time.Minute, "slow": 190 * time.Second, "direct": 330 * time.Second,
 	}, got)
+}
+
+// -once gives up on a device that does not answer within a minute.
+func TestReadOnceGivesUpAtTheDeadline(t *testing.T) {
+	t.Parallel()
+	release := make(chan struct{})
+	server := httptest.NewServer(nethttp.HandlerFunc(
+		func(nethttp.ResponseWriter, *nethttp.Request) { <-release }))
+	t.Cleanup(server.Close)
+	t.Cleanup(func() { close(release) }) // runs before server.Close
+
+	clk := clocktest.NewFake(time.Now())
+	done := make(chan []Reading, 1)
+	go func() {
+		readings, err := ReadOnce(context.Background(), &config.Config{Devices: []config.Device{{
+			Name: "meter", Type: "http", PollInterval: time.Hour, Timeout: time.Hour,
+			HTTP:   &config.HTTPConfig{Address: server.URL, Method: "GET", ResponseType: "text"},
+			Points: []config.Point{{Name: "v", Scale: 1}},
+		}}}, zerolog.Nop(), clk)
+		assert.NoError(t, err)
+		done <- readings
+	}()
+	require.Eventually(t, func() bool { return clk.Waiters() >= 1 },
+		time.Second, time.Millisecond)
+	clk.Advance(onceTimeout)
+
+	readings := <-done
+	require.Len(t, readings, 1)
+	assert.ErrorIs(t, readings[0].Err, errNoPoll)
+	assert.Equal(t, []string{"v"}, readings[0].Missing)
 }

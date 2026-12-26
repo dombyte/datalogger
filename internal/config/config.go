@@ -21,13 +21,14 @@ type Config struct {
 // Device represents a device configuration.
 type Device struct {
 	Name         string        `mapstructure:"name"`
-	Type         string        `mapstructure:"type"` // "modbus" or "http"
+	Type         string        `mapstructure:"type"` // "modbus", "http" or "mqtt"
 	PollInterval time.Duration `mapstructure:"poll_interval"`
 	Timeout      time.Duration `mapstructure:"timeout"`
-	// Modbus and HTTP hold the settings of the device type; exactly the block named by
-	// Type is set.
+	// Modbus, HTTP and MQTT hold the settings of the device type; exactly the block
+	// named by Type is set. An MQTT device has no poll_interval and timeout.
 	Modbus *ModbusConfig `mapstructure:"modbus"`
 	HTTP   *HTTPConfig   `mapstructure:"http"`
+	MQTT   *MQTTSource   `mapstructure:"mqtt"`
 	Points []Point       `mapstructure:"points"`
 }
 
@@ -39,7 +40,8 @@ type Point struct {
 	Type         string  `mapstructure:"type"`          // Modbus or HTTP value type
 	FunctionCode uint8   `mapstructure:"function_code"` // Modbus: 1, 2, 3 or 4
 	ByteOrder    string  `mapstructure:"byte_order"`    // Modbus: overrides the device's
-	JSONPath     string  `mapstructure:"json_path"`     // HTTP: "main.temp"
+	JSONPath     string  `mapstructure:"json_path"`     // HTTP, MQTT: "main.temp"
+	Topic        string  `mapstructure:"topic"`         // MQTT: overrides the device's
 	Scale        float64 `mapstructure:"scale"`
 	Offset       float64 `mapstructure:"offset"`
 	Unit         string  `mapstructure:"unit"`
@@ -75,6 +77,15 @@ type HTTPConfig struct {
 	Body         string            `mapstructure:"body"`          // Raw body for POST
 	ResponseType string            `mapstructure:"response_type"` // json or text
 	Insecure     bool              `mapstructure:"insecure"`
+}
+
+// MQTTSource contains the broker an MQTT device is read from.
+type MQTTSource struct {
+	Address  string `mapstructure:"address"`
+	Topic    string `mapstructure:"topic"`    // default topic of the points
+	Username string `mapstructure:"username"` // Optional
+	Password string `mapstructure:"password"` // Optional
+	Insecure bool   `mapstructure:"insecure"`
 }
 
 // Output represents an output configuration.

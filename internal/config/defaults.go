@@ -43,10 +43,7 @@ func (c *Config) applyDefaults() {
 // applyDefaults fills in the timeout, the point settings, the HTTP method and the
 // response type.
 func (d *Device) applyDefaults() {
-	// Without a timeout a hanging device would block its poll loop forever.
-	if d.Timeout == 0 {
-		d.Timeout = min(max(d.PollInterval, minDefaultTimeout), maxDefaultTimeout)
-	}
+	d.applyTimeout()
 
 	for i := range d.Points {
 		d.Points[i].applyDefaults(d.Type)
@@ -58,6 +55,26 @@ func (d *Device) applyDefaults() {
 
 	if d.HTTP != nil {
 		d.HTTP.applyDefaults()
+	}
+	if d.MQTT != nil {
+		d.applyTopic()
+	}
+}
+
+// applyTimeout fills in the timeout of a polled device: without one a hanging device
+// would block its poll loop forever. MQTT devices are not polled.
+func (d *Device) applyTimeout() {
+	if d.Timeout == 0 && d.Type != "mqtt" {
+		d.Timeout = min(max(d.PollInterval, minDefaultTimeout), maxDefaultTimeout)
+	}
+}
+
+// applyTopic gives every point without a topic the one of the device.
+func (d *Device) applyTopic() {
+	for i := range d.Points {
+		if d.Points[i].Topic == "" {
+			d.Points[i].Topic = d.MQTT.Topic
+		}
 	}
 }
 

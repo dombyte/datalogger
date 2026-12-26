@@ -29,6 +29,9 @@ type Settings struct {
 	Username string // optional
 	Password string // optional
 	Insecure bool   // TLS without certificate verification (also turns tcp:// into TLS)
+	// MaxPacketSize, if set, tells the broker not to send larger packets; the client
+	// would hold each one in memory.
+	MaxPacketSize uint32
 }
 
 // Broker is a broker that can be connected to.
@@ -97,6 +100,12 @@ func (b *Broker) Connect(
 		KeepAlive:   keepAliveSeconds,
 		CleanStart:  true,
 		WillMessage: will,
+	}
+	if b.settings.MaxPacketSize > 0 {
+		// RequestProblemInfo is the protocol's default; false would drop reason strings.
+		connect.Properties = &paho.ConnectProperties{
+			MaximumPacketSize: &b.settings.MaxPacketSize, RequestProblemInfo: true,
+		}
 	}
 	if b.settings.Username != "" {
 		connect.Username, connect.UsernameFlag = b.settings.Username, true
