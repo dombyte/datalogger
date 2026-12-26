@@ -327,6 +327,9 @@ func (a *App) drain(ctx context.Context) error {
 	case <-ctx.Done():
 	}
 	for i, in := range a.inputs {
+		if a.outputs[i].state.done.Load() {
+			continue
+		}
 		a.log.Warn().Str("output", a.outputs[i].writer.Name()).Int("queued_polls", len(in)).
 			Msg("Shutdown deadline reached, stopping output without draining")
 	}
@@ -376,6 +379,7 @@ func (a *App) startWriters(
 // watchWriter waits for a writer to finish and records why it stopped.
 func (a *App) watchWriter(o outputRoute, done <-chan error, failed chan<- error) {
 	defer a.writers.Done()
+	defer o.state.done.Store(true)
 	name := o.writer.Name()
 
 	var err error

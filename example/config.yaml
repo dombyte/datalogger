@@ -240,7 +240,7 @@ devices:
   - name: livingroom
     type: mqtt
     mqtt:
-      address: "tcp://mqtt.example.com:1883" # schemes as for the MQTT output
+      address: "tcp://mqtt.example.com:1883" # as for the MQTT output; port optional
       topic: "zigbee2mqtt/livingroom" # topic of the points without their own; no + or #
       username: "<user>"
       password: "<password>"

@@ -29,6 +29,10 @@ const (
 	// maxInflight bounds the publishes of one poll that wait for their acknowledgement
 	// at the same time (QoS 1 and 2); the broker's receive maximum may limit them more.
 	maxInflight = 64
+
+	// errorAfterFailures is the failed connect or publish in a row that is logged at
+	// error; the ones before it are warnings, later ones debug.
+	errorAfterFailures = 3
 )
 
 // Payloads of the availability topic: retained, so a subscriber sees at once whether the
@@ -86,6 +90,7 @@ type Writer struct {
 	backoff  time.Duration
 	nextDial time.Time
 	dropped  int
+	failures int                 // connects and publishes that failed in a row
 	topics   map[topicKey]string // topic of every point published so far
 
 	announced map[topicKey]bool   // points whose discovery config this session published
@@ -225,7 +230,7 @@ func (w *Writer) handleResults(msgs []*paho.Publish, results []result) {
 		topic := msgs[i].Topic
 		switch {
 		case r.err == nil:
-			w.backoff = 0
+			w.backoff, w.failures = 0, 0
 			w.logger.Debug().Str("topic", topic).Msg("Published MQTT message")
 		case r.resp != nil && r.resp.ReasonCode >= reasonCodeFailure:
 			w.logger.Error().Err(r.err).Str("topic", topic).Uint8("reason_code", r.resp.ReasonCode).
@@ -240,11 +245,25 @@ func (w *Writer) handleResults(msgs []*paho.Publish, results []result) {
 	if failed == 0 {
 		return
 	}
-	w.logger.Error().Err(firstErr).Str("topic", firstTopic).Int("failed", failed).
-		Msg("Failed to publish, reconnecting")
+	event, message := w.failure("Failed to publish, reconnecting")
+	event.Err(firstErr).Str("topic", firstTopic).Int("failed", failed).Msg(message)
 	w.disconnect()
 	w.nextDial = w.clock.Now().Add(w.backoff)
 	w.backoff = nextBackoff(w.backoff)
+}
+
+// failure counts a failed connect or publish and returns how to log it, so a broker
+// that is down does not fill the log.
+func (w *Writer) failure(message string) (*zerolog.Event, string) {
+	w.failures++
+	switch {
+	case w.failures < errorAfterFailures:
+		return w.logger.Warn(), message
+	case w.failures == errorAfterFailures:
+		return w.logger.Error(), message + "; further failures are logged at debug"
+	default:
+		return w.logger.Debug(), message
+	}
 }
 
 // payload is the JSON message of one point. The keys are in alphabetical order, as
@@ -312,7 +331,8 @@ func (w *Writer) connected(ctx context.Context) bool {
 	if err != nil {
 		w.backoff = nextBackoff(w.backoff)
 		w.nextDial = w.clock.Now().Add(w.backoff)
-		w.logger.Error().Err(err).Stringer("retry_in", w.backoff).Msg("MQTT connect failed")
+		event, message := w.failure("MQTT connect failed")
+		event.Err(err).Stringer("retry_in", w.backoff).Msg(message)
 		return false
 	}
 

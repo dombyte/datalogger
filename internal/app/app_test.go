@@ -217,6 +217,47 @@ func TestShutdownCancelsWritersAtDrainDeadline(t *testing.T) {
 	}
 }
 
+// Regression: the deadline warning also named outputs that had long stopped.
+func TestDrainWarnsOnlyAboutRunningOutputs(t *testing.T) {
+	t.Parallel()
+	writer := func(name string, drains bool) *outmocks.MockWriter {
+		w := outmocks.NewMockWriter(t)
+		w.EXPECT().Name().Return(name).Maybe()
+		w.EXPECT().Start(mock.Anything, mock.Anything).RunAndReturn(
+			func(ctx context.Context, in <-chan []datasource.DataPoint) <-chan error {
+				done := make(chan error)
+				go func() {
+					defer close(done)
+					if drains {
+						<-in // closed by Shutdown
+						return
+					}
+					<-ctx.Done()
+				}()
+				return done
+			}).Once()
+		return w
+	}
+	var logs bytes.Buffer
+	a := newApp(nil, []outputRoute{
+		{writer: writer("stuck", false), bufferSize: 1},
+		{writer: writer("quick", true), bufferSize: 1},
+	}, zerolog.New(zerolog.SyncWriter(&logs)), clock.Real{})
+
+	cancel, runErr := runApp(a)
+	cancel()
+	require.NoError(t, <-runErr)
+	ctx, expire := context.WithCancel(context.Background())
+	result := make(chan error)
+	go func() { result <- a.Shutdown(ctx) }()
+	require.Eventually(t, a.outputs[1].state.done.Load, time.Second, time.Millisecond)
+	expire()
+
+	require.ErrorIs(t, <-result, ErrDrainDeadline)
+	assert.Contains(t, logs.String(), `"output":"stuck"`)
+	assert.NotContains(t, logs.String(), `"output":"quick"`)
+}
+
 func TestRouteDropsOnlyForFullOutput(t *testing.T) {
 	t.Parallel()
 	data := make(chan []datasource.DataPoint, 1)
