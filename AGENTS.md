@@ -284,9 +284,10 @@ deadline (drain or hard).
 - Types: `int16`, `uint16`, `int32`, `uint32`, `float32`, `int64`, `uint64`, `float64`,
   `bool`, `string` (others are rejected by validation); numbers: value = raw × `scale` +
   `offset`, always delivered as float64 (64-bit integers above 2^53 lose their last
-  digits). `scale` defaults to 1 (an explicit 0 is treated as unset). 32-bit types need
-  `count: 2`, 64-bit types `count: 4`; a smaller count is rejected by validation, as is
-  a `count` above 125 or registers past 65535. `string` reads `count` registers, two
+  digits). `scale` defaults to 1 (an explicit 0 is treated as unset). Without
+  `count` a point reads what its type needs (16-bit and `bool` 1, 32-bit 2, 64-bit 4,
+  `string` 1); a smaller explicit count is rejected by validation, as is a `count` above
+  125 or registers past 65535. `string` reads `count` registers, two
   characters each (high byte first), up to the first NUL, trimmed and without control
   characters; it is never scaled.
 - **Byte order** (`byte_order` on the `modbus` block as the device default, per point
@@ -565,7 +566,8 @@ deadline (drain or hard).
   (YAML numbers were nanoseconds before); units `ms`, `s`, `min` (or `m`), `h`, also
   combined (`1h30min`); smaller units are rejected.
 - `config.Load` reads the file, fills defaults (`applyDefaults`: device `timeout` = the
-  poll interval, at least 3 s and at most 10 s; point `scale` 1; HTTP method GET and response type json;
+  poll interval, at least 3 s and at most 10 s; point `scale` 1, Modbus `count` from
+  the type; HTTP method GET and response type json;
   MQTT topic `datalogger` and client ID `logger-<random>`) and then
   runs `Validate()`, which only checks and never changes the config.
 - No environment overrides (see section 8). Secrets (InfluxDB token, MQTT password)

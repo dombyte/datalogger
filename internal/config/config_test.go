@@ -1698,3 +1698,24 @@ func TestValidateSpool(t *testing.T) {
 		validateSpool(), "max_size_mb must not be negative")
 	assert.ErrorContains(t, spooled("influxdb", "a/b", ok).validateSpool(), "must not contain /")
 }
+
+// Without count a Modbus point reads as many registers as its type needs; an explicit
+// count and HTTP points are left alone.
+func TestDefaultCountFollowsType(t *testing.T) {
+	t.Parallel()
+	d := Device{Type: "modbus", Points: []Point{
+		{Type: "uint16"},
+		{Type: "float32"},
+		{Type: "int64"},
+		{Type: "string"},
+		{Type: "string", Count: 8},
+	}}
+	d.applyDefaults()
+	for i, want := range []uint16{1, 2, 4, 1, 8} {
+		assert.Equal(t, want, d.Points[i].Count, d.Points[i].Type)
+	}
+
+	h := Device{Type: "http", Points: []Point{{Type: "float32"}}}
+	h.applyDefaults()
+	assert.Zero(t, h.Points[0].Count)
+}
