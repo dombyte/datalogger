@@ -434,7 +434,9 @@ deadline (drain or hard).
   letters, digits, `_` and `-`) names the state topic, `value_template`
   `{{ value_json.value }}` (bools: `ON`/`OFF`, a binary sensor; only HTTP bools and
   `expr` results are bools, a Modbus `bool` is the number 1 or 0), the unit, the
-  availability topic and one Home Assistant device per datalogger device. A failed
+  availability topic and one Home Assistant device per datalogger device. `expire_after`
+  is three poll intervals plus the timeout, at least 1 min: availability only covers
+  datalogger itself, so without it a dead device would keep its last value. A failed
   config publish is logged and tried again with the next poll.
 - Topic: `<topic>/<device>/<point>` (`topic` default `datalogger`); payload
   `{"value": …, "unit": "…", "timestamp": "<RFC3339Nano>"}` (NaN/±Inf values are

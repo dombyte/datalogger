@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/eclipse/paho.golang/paho"
 
@@ -30,6 +31,7 @@ type discoveryConfig struct {
 	ValueTemplate     string          `json:"value_template"`
 	Unit              string          `json:"unit_of_measurement,omitempty"`
 	AvailabilityTopic string          `json:"availability_topic,omitempty"`
+	ExpireAfter       int             `json:"expire_after,omitempty"` // seconds
 	Device            discoveryDevice `json:"device"`
 }
 
@@ -87,6 +89,7 @@ func (w *Writer) discoveryMessage(dp datasource.DataPoint) (string, []byte) {
 		ValueTemplate:     template,
 		Unit:              dp.Unit,
 		AvailabilityTopic: w.settings.AvailabilityTopic,
+		ExpireAfter:       int(w.settings.ExpireAfter[dp.DeviceName] / time.Second),
 		Device: discoveryDevice{
 			Identifiers: []string{node + "_" + discoveryID(dp.DeviceName)},
 			Name:        dp.DeviceName,
