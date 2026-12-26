@@ -42,6 +42,7 @@ func BenchmarkRangePoll(b *testing.B) {
 		})
 	}
 	r, err := New(Deps{
+		Report: func(error) {},
 		Settings: Settings{
 			Name: "inverter", PollInterval: time.Second, RangeMode: true,
 			Ranges: []string{"0-249", "1000-1099"}, Points: points,

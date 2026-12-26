@@ -63,7 +63,7 @@ var (
 type source struct {
 	reader    datasource.DeviceReader
 	transform *transform.Transformer
-	state     *deviceState // set by newApp
+	state     *deviceState // set by createSource, else by newApp
 }
 
 // outputRoute is a writer with the devices it accepts, the points it skips
@@ -235,7 +235,9 @@ func newApp(
 	sources []source, outputs []outputRoute, log zerolog.Logger, clk clock.Clock,
 ) *App {
 	for i := range sources {
-		sources[i].state = &deviceState{}
+		if sources[i].state == nil { // createSource made it for the reader to report to
+			sources[i].state = &deviceState{}
+		}
 	}
 	inputs := make([]chan []datasource.DataPoint, len(outputs))
 	for i := range outputs {

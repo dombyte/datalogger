@@ -60,6 +60,21 @@ func TestPollFailuresAreLoggedOnce(t *testing.T) {
 	assert.InDelta(t, 8, recovered["points"], 0)
 }
 
+// A poll cancelled by shutdown says nothing about the device: it is not reported.
+func TestCancelledPollIsNotReported(t *testing.T) {
+	t.Parallel()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	l := &Loop{
+		Log:    zerolog.Nop(),
+		Report: func(error) { t.Error("reported") },
+		Poll: func(context.Context) ([]datasource.DataPoint, error) {
+			return nil, context.Canceled
+		},
+	}
+	l.pollOnce(ctx, nil)
+}
+
 // Run polls at once, retries a failed poll after the backoff, then polls on the tick;
 // points read with an error are sent too.
 func TestRunPollsRetriesAndSends(t *testing.T) {
@@ -68,8 +83,9 @@ func TestRunPollsRetriesAndSends(t *testing.T) {
 	failed := errors.New("timeout")
 	results := []error{failed, nil, nil}
 	polls := 0
+	reports := make(chan error, len(results))
 	l := &Loop{
-		Interval: time.Hour, Clock: clk, Log: zerolog.Nop(), Failed: func(error) {},
+		Interval: time.Hour, Clock: clk, Log: zerolog.Nop(), Failed: func(error) {}, Report: func(err error) { reports <- err },
 		Poll: func(context.Context) ([]datasource.DataPoint, error) {
 			err := results[polls]
 			polls++
@@ -96,4 +112,7 @@ func TestRunPollsRetriesAndSends(t *testing.T) {
 	assert.Equal(t, 3, (<-data)[0].Value)
 	cancel()
 	<-done
+	for _, want := range results {
+		assert.Equal(t, want, <-reports)
+	}
 }

@@ -32,6 +32,9 @@ type Loop struct {
 	Poll func(ctx context.Context) ([]datasource.DataPoint, error)
 	// Failed lets the reader drop a broken connection after a failed poll.
 	Failed func(err error)
+	// Report gets the outcome of every poll (nil on success), after its points were
+	// sent. A poll cancelled by shutdown has none.
+	Report func(err error)
 
 	failCount int
 	backoff   time.Duration
@@ -83,16 +86,20 @@ func (l *Loop) waitNext(ctx context.Context, ticker clock.Ticker) bool {
 func (l *Loop) pollOnce(ctx context.Context, data chan<- []datasource.DataPoint) {
 	l.Log.Debug().Msg("Starting poll")
 	points, err := l.Poll(ctx)
+	cancelled := err != nil && ctx.Err() != nil
 	switch {
 	case err == nil:
 		l.succeeded(len(points))
-	case ctx.Err() != nil:
+	case cancelled:
 		l.Log.Debug().Err(err).Msg("Poll cancelled during shutdown")
 	default:
 		l.failed(err)
 	}
 	if len(points) > 0 {
 		data <- points
+	}
+	if !cancelled {
+		l.Report(err)
 	}
 }
 

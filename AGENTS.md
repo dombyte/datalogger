@@ -217,7 +217,9 @@ DeviceReader.Start ──data channel (unbuffered, one []DataPoint per poll)─�
   read errors. A failed poll is logged with `failure_count` and the backoff
   (`retry_in`): the first two in a row as warnings, the third as one error, further ones
   at debug, so a device that is off does not fill the log; the first successful poll
-  after it logs the recovery at info (`failures`, `points`).
+  after it logs the recovery at info (`failures`, `points`). The reader reports the outcome
+  of every poll (`Report` in its `Deps`, after the points are sent, not for a poll cancelled
+  by shutdown); the status shows `failures` and `last_error` until a poll succeeds.
 - Write errors are handled inside the writer (InfluxDB and webhook: transient errors are
   retried until the batch is written, other errors drop it; MQTT/CSV: log and continue
   with the next point).
@@ -657,15 +659,17 @@ deadline (drain or hard).
   one would hold the shutdown for up to the device timeout; a reader on a bus stops
   waiting when its context ends.
 - **Health from a status socket, not a heartbeat file:** the process answers
-  `-healthcheck` itself over a Unix socket, so the check proves it is not hung (no
-  answer within 2 s) and sees what is wrong: a component that stopped, or an output
-  whose queue holds polls but has taken none for `status.StallAfter` (5 min; measured
-  between `Status` calls, which the healthcheck makes every 30 s). A device without data
-  is only reported, since a restart does not fix a device that is off. Counters are
-  atomics written by the routers (`deviceState`, `outputState`) and read by `Status`;
-  the queues are created in `newApp`, so `Status` works before and during `Run`. No TCP
-  port and no API output are needed; the image ships an empty `/tmp` (1777) so it runs
-  as any user, and the systemd unit uses its `RuntimeDirectory` (its `/tmp` is private).
+  `-healthcheck` itself over a Unix socket, so the check proves it is not hung (no answer
+  within 2 s) and sees what is wrong: a component that stopped, or an output whose queue
+  holds polls but has taken none for `status.StallAfter` (5 min; measured between `Status`
+  calls, which the healthcheck makes every 30 s). A device without data is only reported
+  (its failed polls in a row and last error, which its reader passes to
+  `deviceState.report` after each poll), since a restart does not fix a device that is
+  off. Counters are atomics written by the routers (`deviceState`, `outputState`) and read
+  by `Status`; the queues are created in `newApp`, so `Status` works before and during
+  `Run`. No TCP port and no API output are needed; the image ships an empty `/tmp` (1777)
+  so it runs as any user, and the systemd unit uses its `RuntimeDirectory` (its `/tmp` is
+  private).
 - **Hand-written fake clock instead of a mock:** `clock.Clock`/`clock.Ticker` are faked by
   `clocktest.Fake`, not by mockery. Tests need time that moves consistently across tickers
   and `After` (`Advance`); call expectations cannot model that.
