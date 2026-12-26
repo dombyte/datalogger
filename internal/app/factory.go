@@ -158,6 +158,17 @@ func createSource(
 	if err != nil {
 		return source{}, err
 	}
+	tr, err := createTransformer(d, lookups, log)
+	if err != nil {
+		return source{}, err
+	}
+	return source{reader: r, transform: tr, state: state}, nil
+}
+
+// createTransformer creates the transformer for the points of a device.
+func createTransformer(
+	d config.Device, lookups map[string]map[int]string, log zerolog.Logger,
+) (*transform.Transformer, error) {
 	s := transform.Settings{
 		Device:  d.Name,
 		Points:  make([]string, len(d.Points)),
@@ -170,11 +181,7 @@ func createSource(
 			s.Exprs[p.Name] = p.Expr
 		}
 	}
-	tr, err := transform.New(s, log)
-	if err != nil {
-		return source{}, err
-	}
-	return source{reader: r, transform: tr, state: state}, nil
+	return transform.New(s, log)
 }
 
 // createReader creates the reader for a device type.

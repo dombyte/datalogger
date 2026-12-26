@@ -78,12 +78,18 @@ Download the archive for Linux (amd64, arm64, armv7) or macOS (amd64, arm64) fro
 ```bash
 datalogger -config config.yaml [-debug]   # -version prints the build info
 datalogger -check -config config.yaml     # validate only: exit 0 if valid, 2 if not
+datalogger -config config.yaml -once      # read every device once and print the values
 datalogger -config config.yaml -log-format json   # JSON lines for log shippers
 ```
 
 `-check` loads the config and builds every device and output without connecting,
 opening CSV files or binding ports, so it is safe next to a running instance (for
 example in CI, or before a restart).
+
+`-once` polls every device one time, prints device, point, value and unit, and writes
+to no output: use it to check registers, byte order and JSON paths. It connects to the
+devices, so stop a running instance first if a device is on a serial port or accepts
+only one client. Exit 0 if every point was read, 1 if not.
 
 ### From source
 
