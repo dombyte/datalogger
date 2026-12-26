@@ -49,6 +49,7 @@ type outputState struct {
 	sent    atomic.Int64 // polls put into the queue
 	dropped atomic.Int64 // points dropped because the queue was full
 	stopped atomic.Bool  // the writer stopped while the app was running
+	done    atomic.Bool  // the writer has stopped, for any reason
 
 	progress struct { // guarded by App.statusMu
 		taken int64     // polls the writer had taken at since
