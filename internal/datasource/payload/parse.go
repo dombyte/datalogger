@@ -1,19 +1,77 @@
-package http
+// Package payload extracts points from what a device sends: JSON via gjson paths, or
+// the whole body as text.
+package payload
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/rs/zerolog"
 	"github.com/tidwall/gjson"
+
+	"github.com/dombyte/datalogger/internal/datasource"
 )
 
 // maxStringSize bounds a string value: InfluxDB stores at most 64 KiB in a string field,
 // and no reading of a device is longer.
 const maxStringSize = 64 << 10
+
+// Point is one value taken from a payload.
+type Point struct {
+	Name     string
+	JSONPath string // json only
+	Type     string // optional: float32/64, int16/32/64, uint16/32/64, bool, string
+	Scale    float64
+	Offset   float64
+	Unit     string
+}
+
+// Parser extracts the points of one device from its payloads. It is used by one
+// goroutine.
+type Parser struct {
+	device string
+	format string // json or text
+	points []Point
+	log    zerolog.Logger
+
+	failed map[string]bool // points whose last extraction failed
+}
+
+// NewParser creates a Parser for payloads of the format "json" or "text"; log names
+// the component and the device.
+func NewParser(device, format string, points []Point, log zerolog.Logger) *Parser {
+	return &Parser{
+		device: device, format: format, points: points, log: log,
+		failed: make(map[string]bool),
+	}
+}
+
+// Check rejects broken JSON and returns a JSON payload without a byte order mark:
+// gjson reads what it can of a broken document, so a cut-off number is a reading. A
+// path that starts with ".." reads JSON Lines, one document per line.
+func (p *Parser) Check(body []byte) ([]byte, error) {
+	if p.format != "json" {
+		return body, nil
+	}
+	body = bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))
+	docs := [][]byte{body}
+	if slices.ContainsFunc(p.points, readsLines) {
+		docs = bytes.Split(bytes.TrimSpace(body), []byte("\n"))
+	}
+	for _, doc := range docs {
+		if !gjson.ValidBytes(doc) {
+			return nil, errors.New("response is not valid JSON")
+		}
+	}
+	return body, nil
+}
 
 // Number kinds of the configured point types.
 const (
@@ -55,22 +113,69 @@ func numberTypeOf(targetType string) (numberType, bool) {
 	return numberType{}, false
 }
 
-// validType reports whether a point type is known: "" (detect), bool, string or a
+// ValidType reports whether a point type is known: "" (detect), bool, string or a
 // number type.
-func validType(targetType string) bool {
+func ValidType(targetType string) bool {
 	_, number := numberTypeOf(targetType)
 	return number || targetType == "" || targetType == "bool" || targetType == "string"
 }
 
-// extractValue returns the value of a point from the response body.
-func (r *Reader) extractValue(body []byte, p Point) (any, error) {
-	switch r.settings.ResponseType {
+// readsLines reports whether the point reads a body as JSON Lines.
+func readsLines(p Point) bool {
+	return strings.HasPrefix(p.JSONPath, "..")
+}
+
+// Parse extracts every point of a checked payload, stamped with received; a point that
+// fails is logged and skipped.
+func (p *Parser) Parse(body []byte, received time.Time) []datasource.DataPoint {
+	results := make([]datasource.DataPoint, 0, len(p.points))
+	for _, point := range p.points {
+		value, err := p.value(body, point)
+		if err != nil {
+			p.pointFailed(point.Name, err)
+			continue
+		}
+		p.pointFound(point.Name)
+		results = append(results, datasource.DataPoint{
+			DeviceName: p.device,
+			PointName:  point.Name,
+			Value:      value,
+			Timestamp:  received,
+			Unit:       point.Unit,
+		})
+	}
+	return results
+}
+
+// pointFailed warns once per point until it can be read again; repeats go to debug, so
+// a json_path that the device never returns does not flood the log.
+func (p *Parser) pointFailed(name string, err error) {
+	if p.failed[name] {
+		p.log.Debug().Str("point", name).Err(err).Msg("Failed to extract value")
+		return
+	}
+	p.failed[name] = true
+	p.log.Warn().Str("point", name).Err(err).
+		Msg("Failed to extract value; further failures of this point are logged at debug")
+}
+
+// pointFound logs at info when a point that failed before can be read again.
+func (p *Parser) pointFound(name string) {
+	if p.failed[name] {
+		delete(p.failed, name)
+		p.log.Info().Str("point", name).Msg("Value can be extracted again")
+	}
+}
+
+// value returns the value of a point from the payload.
+func (p *Parser) value(body []byte, point Point) (any, error) {
+	switch p.format {
 	case "json":
-		return extractJSONValue(body, p)
+		return extractJSONValue(body, point)
 	case "text":
-		return extractTextValue(body, p)
+		return extractTextValue(body, point)
 	default:
-		return nil, fmt.Errorf("unknown response type: %s", r.settings.ResponseType)
+		return nil, fmt.Errorf("unknown response type: %s", p.format)
 	}
 }
 

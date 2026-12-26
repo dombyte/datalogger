@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/dombyte/datalogger/internal/clock/clocktest"
+	"github.com/dombyte/datalogger/internal/datasource/payload"
 )
 
 // countingBody records how much of the body was read and whether it was closed.
@@ -129,7 +130,8 @@ func TestJSONLines(t *testing.T) {
 		r := bodyReader(t, &http.Response{
 			StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)),
 		})
-		r.settings.Points = []Point{{Name: "v", JSONPath: "..1.v", Scale: 1}}
+		points := []Point{{Name: "v", JSONPath: "..1.v", Scale: 1}}
+		r.parser = payload.NewParser("meter", "json", points, zerolog.Nop())
 		_, err := r.poll(context.Background())
 		assert.Equal(t, wantErr, err != nil, "%q: %v", body, err)
 	}

@@ -3,7 +3,6 @@
 package http
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,15 +10,14 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
 	"github.com/rs/zerolog"
-	"github.com/tidwall/gjson"
 
 	"github.com/dombyte/datalogger/internal/clock"
 	"github.com/dombyte/datalogger/internal/datasource"
+	"github.com/dombyte/datalogger/internal/datasource/payload"
 	"github.com/dombyte/datalogger/internal/datasource/poll"
 	"github.com/dombyte/datalogger/internal/httpreq"
 )
@@ -57,14 +55,7 @@ type Settings struct {
 }
 
 // Point is one value taken from the response.
-type Point struct {
-	Name     string
-	JSONPath string // json only
-	Type     string // optional: float32/64, int16/32/64, uint16/32/64, bool, string
-	Scale    float64
-	Offset   float64
-	Unit     string
-}
+type Point = payload.Point
 
 // Deps are the dependencies of a Reader; all are required.
 type Deps struct {
@@ -83,7 +74,7 @@ type Reader struct {
 	logger   zerolog.Logger
 	report   func(error)
 
-	failedPoints map[string]bool // points whose last extraction failed
+	parser *payload.Parser
 }
 
 // New creates a Reader. It checks that a request can be built from the settings but
@@ -109,9 +100,9 @@ func New(d Deps) (*Reader, error) {
 		clock:    d.Clock,
 		report:   d.Report,
 		logger:   d.Log.With().Str("component", "http").Str("device", d.Settings.Name).Logger(),
-
-		failedPoints: make(map[string]bool),
 	}
+	r.parser = payload.NewParser(d.Settings.Name, d.Settings.ResponseType, d.Settings.Points,
+		r.logger)
 	if err := checkSettings(d.Settings); err != nil {
 		return nil, fmt.Errorf("%w: %w", ErrInvalidSettings, err)
 	}
@@ -130,7 +121,7 @@ func checkSettings(s Settings) error {
 		return err
 	}
 	for _, p := range s.Points {
-		if !validType(p.Type) {
+		if !payload.ValidType(p.Type) {
 			return fmt.Errorf("point %s: unknown type %q", p.Name, p.Type)
 		}
 	}
@@ -202,7 +193,7 @@ func (r *Reader) poll(ctx context.Context) ([]datasource.DataPoint, error) {
 		return nil, err
 	}
 
-	points := r.parsePoints(body, r.clock.Now().UTC())
+	points := r.parser.Parse(body, r.clock.Now().UTC())
 	if len(points) == 0 {
 		// An answer without any point (an error document with status 200) is no reading:
 		// the poll fails and backs off like any other failure.
@@ -211,32 +202,12 @@ func (r *Reader) poll(ctx context.Context) ([]datasource.DataPoint, error) {
 	return points, nil
 }
 
-// checkBody rejects a body that is too large or broken JSON and returns it without a
-// byte order mark: gjson reads what it can of a broken document, so a cut-off number is
-// a reading. A path that starts with ".." reads JSON Lines, one document per line.
+// checkBody rejects a body that is too large or, for JSON, broken.
 func (r *Reader) checkBody(body []byte) ([]byte, error) {
 	if len(body) > maxBodySize {
 		return nil, fmt.Errorf("response larger than %d bytes", maxBodySize)
 	}
-	if r.settings.ResponseType != "json" {
-		return body, nil
-	}
-	body = bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))
-	docs := [][]byte{body}
-	if slices.ContainsFunc(r.settings.Points, readsLines) {
-		docs = bytes.Split(bytes.TrimSpace(body), []byte("\n"))
-	}
-	for _, doc := range docs {
-		if !gjson.ValidBytes(doc) {
-			return nil, errors.New("response is not valid JSON")
-		}
-	}
-	return body, nil
-}
-
-// readsLines reports whether the point reads a body as JSON Lines.
-func readsLines(p Point) bool {
-	return strings.HasPrefix(p.JSONPath, "..")
+	return r.parser.Check(body)
 }
 
 // newRequest builds the configured request.
@@ -257,47 +228,6 @@ func (r *Reader) newRequest(ctx context.Context) (*http.Request, error) {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	return req, nil
-}
-
-// parsePoints extracts every point; a point that fails is logged and skipped.
-func (r *Reader) parsePoints(body []byte, received time.Time) []datasource.DataPoint {
-	results := make([]datasource.DataPoint, 0, len(r.settings.Points))
-	for _, p := range r.settings.Points {
-		value, err := r.extractValue(body, p)
-		if err != nil {
-			r.pointFailed(p.Name, err)
-			continue
-		}
-		r.pointFound(p.Name)
-		results = append(results, datasource.DataPoint{
-			DeviceName: r.settings.Name,
-			PointName:  p.Name,
-			Value:      value,
-			Timestamp:  received,
-			Unit:       p.Unit,
-		})
-	}
-	return results
-}
-
-// pointFailed warns once per point until it can be read again; repeats go to debug, so
-// a json_path that the device never returns does not flood the log.
-func (r *Reader) pointFailed(name string, err error) {
-	if r.failedPoints[name] {
-		r.logger.Debug().Str("point", name).Err(err).Msg("Failed to extract value")
-		return
-	}
-	r.failedPoints[name] = true
-	r.logger.Warn().Str("point", name).Err(err).
-		Msg("Failed to extract value; further failures of this point are logged at debug")
-}
-
-// pointFound logs at info when a point that failed before can be read again.
-func (r *Reader) pointFound(name string) {
-	if r.failedPoints[name] {
-		delete(r.failedPoints, name)
-		r.logger.Info().Str("point", name).Msg("Value can be extracted again")
-	}
 }
 
 // pollFailed drops idle connections after a transport error.
