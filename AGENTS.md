@@ -85,6 +85,7 @@ internal/datasource/     DataPoint type, DeviceReader interface
                          Bus: one connection (TCP device or shared serial port)
   http/                  HTTP reader: GET/POST, headers/body
 internal/transform/      point expressions (expr-lang): compile at startup, Apply per poll
+internal/mqttconn/       MQTT v5 connections (TCP/TLS), shared by reader and writer
 internal/httpreq/        outgoing HTTP requests: headers, URLs without secrets, redirects
 internal/output/         Writer interface
   retry/                 retries of a batch until the endpoint accepts it
@@ -124,10 +125,11 @@ output            → datasource
 output/csv        → clock, datasource
 output/retry      → clock, zerolog
 output/influxdb   → clock, datasource, output/retry, influxdb3-go, httpreq
-output/mqtt       → clock, datasource, paho.golang
+output/mqtt       → clock, datasource, mqttconn, paho.golang
 output/api        → clock, datasource
 output/webhook    → clock, datasource, output/retry, httpreq
 httpreq           → stdlib only
+mqttconn          → paho.golang
 config            → viper
 status            → zerolog
 spool             → clock, datasource, zerolog
