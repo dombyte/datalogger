@@ -434,7 +434,7 @@ deadline (drain or hard).
 
 ### MQTT writer
 - Broker `address` `tcp://`/`mqtt://` or `tls://`/`ssl://`/`mqtts://` (no scheme = tcp;
-  other schemes fail at startup). TLS verifies the broker certificate against the host
+  other schemes fail at startup; no port = 1883, with TLS 8883). TLS verifies the broker certificate against the host
   name; `insecure` uses TLS without verification (also for `tcp://`). MQTT v5, keep-alive
   30 s, clean start, 10 s connect timeout, 10 s publish timeout (QoS 1/2 wait for the
   acknowledgement; a timed-out publish counts as a publish error).

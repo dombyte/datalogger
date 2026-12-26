@@ -20,6 +20,10 @@ const (
 
 	// connectTimeout bounds the TCP/TLS dial and the CONNECT handshake.
 	connectTimeout = 10 * time.Second
+
+	// plainPort and tlsPort are the registered MQTT ports.
+	plainPort = "1883"
+	tlsPort   = "8883"
 )
 
 // Settings configures the connection to a broker.
@@ -59,9 +63,22 @@ func New(s Settings) (*Broker, error) {
 	if u.Host == "" {
 		return nil, fmt.Errorf("mqtt: address %q has no host", s.Address)
 	}
+	useTLS := tlsScheme || s.Insecure
 	return &Broker{
-		settings: s, host: u.Host, serverName: u.Hostname(), useTLS: tlsScheme || s.Insecure,
+		settings: s, host: hostPort(u, useTLS), serverName: u.Hostname(), useTLS: useTLS,
 	}, nil
+}
+
+// hostPort returns host:port, with the standard MQTT port for an address without one.
+func hostPort(u *url.URL, useTLS bool) string {
+	switch {
+	case u.Port() != "":
+		return u.Host
+	case useTLS:
+		return net.JoinHostPort(u.Hostname(), tlsPort)
+	default:
+		return net.JoinHostPort(u.Hostname(), plainPort)
+	}
 }
 
 // schemeUsesTLS reports whether a supported scheme means TLS; ok is false for
