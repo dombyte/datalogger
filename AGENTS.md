@@ -462,7 +462,8 @@ deadline (drain or hard).
   `{{ value_json.value }}` (bools: `ON`/`OFF`, a binary sensor; only HTTP and MQTT bools and
   `expr` results are bools, a Modbus `bool` is the number 1 or 0), the unit, the
   availability topic and one Home Assistant device per datalogger device. `expire_after`
-  is three poll intervals plus the timeout, at least 1 min: availability only covers datalogger
+  is three poll intervals plus one timeout per request of a poll (Modbus direct mode: per
+  point; range mode: per range), at least 1 min: availability only covers datalogger
   itself, so without it a dead device would keep its last value. MQTT devices have no
   interval, so their values do not expire. A failed
   config publish is logged and tried again with the next poll.

@@ -42,8 +42,9 @@ const (
 	// "online" or "offline" (retained).
 	mqttAvailabilityTopic = "availability"
 
-	// A Home Assistant value expires after expirePolls poll intervals and one timeout,
-	// at least minExpireAfter, so a slow or failed poll does not make it flicker.
+	// A Home Assistant value expires after expirePolls poll intervals and one timeout per
+	// request of a poll, at least minExpireAfter, so a slow or failed poll does not make
+	// it flicker.
 	expirePolls    = 3
 	minExpireAfter = time.Minute
 
@@ -446,9 +447,23 @@ func expireAfter(devices []config.Device) map[string]time.Duration {
 		if d.Type == "mqtt" {
 			continue // its messages have no interval
 		}
-		out[d.Name] = max(expirePolls*d.PollInterval+d.Timeout, minExpireAfter)
+		poll := time.Duration(requestsPerPoll(d)) * d.Timeout
+		out[d.Name] = max(expirePolls*d.PollInterval+poll, minExpireAfter)
 	}
 	return out
+}
+
+// requestsPerPoll returns how many requests a poll of the device sends one after the
+// other: one per point in Modbus direct mode, one per range in range mode, else one.
+func requestsPerPoll(d config.Device) int {
+	switch {
+	case d.Modbus == nil:
+		return 1
+	case d.Modbus.RegisterMode == "range":
+		return len(d.Modbus.Ranges)
+	default:
+		return len(d.Points)
+	}
 }
 
 // createAPIWriter binds the API address and creates the API writer on it.

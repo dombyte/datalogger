@@ -667,9 +667,14 @@ func TestExpireAfterFollowsPollInterval(t *testing.T) {
 		{Name: "fast", PollInterval: time.Second, Timeout: 3 * time.Second},
 		{Name: "slow", PollInterval: time.Minute, Timeout: 10 * time.Second},
 		{Name: "pushed", Type: "mqtt"},
+		{
+			Name: "direct", PollInterval: 10 * time.Second, Timeout: 3 * time.Second,
+			Modbus: &config.ModbusConfig{RegisterMode: "direct"},
+			Points: make([]config.Point, 100),
+		},
 	})
 	assert.Equal(t, map[string]time.Duration{
-		"fast": time.Minute, "slow": 190 * time.Second,
+		"fast": time.Minute, "slow": 190 * time.Second, "direct": 330 * time.Second,
 	}, got)
 }
 
