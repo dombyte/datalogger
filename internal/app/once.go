@@ -18,7 +18,7 @@ import (
 )
 
 // onceTimeout bounds the wait for a device whose poll does not end (many points, each
-// with its own timeout).
+// with its own timeout) or whose topics stay silent.
 const onceTimeout = time.Minute
 
 // errNoPoll is the error of a device whose poll did not end in time.
@@ -144,33 +144,80 @@ func (p probe) read(ctx context.Context) Reading {
 	// what it read only now.
 	for batch := range data {
 		if points == nil {
-			points = batch
+			points = p.transform.Apply(batch)
 		}
 	}
 
-	r := Reading{Device: p.device.Name, Points: p.transform.Apply(points), Err: err}
+	r := Reading{Device: p.device.Name, Points: points, Err: err}
 	r.Missing = missingPoints(p.device.Points, r.Points)
 	return r
 }
 
-// firstPoll waits for the outcome of the first poll and returns its points.
+// firstPoll waits for the outcome of the first poll and returns its points. An MQTT
+// device has no polls: it is done when every point has arrived, or at the deadline.
 func (p probe) firstPoll(
 	ctx context.Context, data <-chan []datasource.DataPoint,
 ) ([]datasource.DataPoint, error) {
 	var points []datasource.DataPoint
 	for {
 		select {
-		case batch, open := <-data:
-			if open {
-				points = batch
+		// A closed channel gives an empty batch, which changes nothing.
+		case batch := <-data:
+			// Expressions see one poll or message, as when the datalogger runs.
+			points = merge(points, p.transform.Apply(batch))
+			if p.complete(points) {
+				return points, nil
 			}
 		// A reader reports after it sent the points, so they are here already.
 		case err := <-p.outcome:
-			return points, err
+			if p.ends(err) {
+				return points, err
+			}
 		case <-ctx.Done():
-			return points, errNoPoll
+			return points, deadlineError(p.pushes())
 		}
 	}
+}
+
+// pushes reports whether the device sends on its own instead of being polled.
+func (p probe) pushes() bool {
+	return p.device.Type == "mqtt"
+}
+
+// complete reports whether a pushing device has sent every point.
+func (p probe) complete(points []datasource.DataPoint) bool {
+	return p.pushes() && len(points) == len(p.device.Points)
+}
+
+// ends reports whether a reported outcome ends the wait: every one of a poll, only a
+// failure of a pushing device.
+func (p probe) ends(err error) bool {
+	return err != nil || !p.pushes()
+}
+
+// deadlineError is the error of a device that was not done in time: none for one that
+// pushes, whose silent points are listed as missing.
+func deadlineError(pushes bool) error {
+	if pushes {
+		return nil
+	}
+	return errNoPoll
+}
+
+// merge returns points with the ones of batch added; a newer value of a point replaces
+// the older one.
+func merge(points, batch []datasource.DataPoint) []datasource.DataPoint {
+	for _, p := range batch {
+		i := slices.IndexFunc(points, func(old datasource.DataPoint) bool {
+			return old.PointName == p.PointName
+		})
+		if i < 0 {
+			points = append(points, p)
+			continue
+		}
+		points[i] = p
+	}
+	return points
 }
 
 // missingPoints returns the names of the configured points that have no value.

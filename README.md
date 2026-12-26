@@ -5,12 +5,12 @@
 
 # Datalogger
 
-Datalogger polls devices (Modbus TCP/RTU, HTTP APIs) and forwards every reading to one
-or more outputs (InfluxDB 3.x, MQTT, CSV files, a read-only HTTP API, a webhook). It is
+Datalogger reads devices (Modbus TCP/RTU, HTTP APIs, MQTT topics) and forwards every
+reading to one or more outputs (InfluxDB 3.x, MQTT, CSV files, a read-only HTTP API, a webhook). It is
 a single binary configured by one YAML file.
 
 - **Devices:** Modbus TCP and RTU (single registers or register ranges, several devices
-  on one serial port), HTTP APIs (JSON via gjson paths, or plain text).
+  on one serial port), HTTP APIs (JSON via gjson paths, or plain text), MQTT v5 topics.
 - **Outputs:** InfluxDB 3.x (one row per poll, a column per point), MQTT v5, CSV files
   with rotation, a read-only HTTP API with the latest values, webhooks.
 - **Transforms:** expressions per point (sign, bit fields, status texts from lookup
@@ -86,7 +86,8 @@ datalogger -config config.yaml -log-format json   # JSON lines for log shippers
 opening CSV files or binding ports, so it is safe next to a running instance (for
 example in CI, or before a restart).
 
-`-once` polls every device one time, prints device, point, value and unit, and writes
+`-once` polls every device one time (an `mqtt` device: waits up to a minute until every
+point has arrived), prints device, point, value and unit, and writes
 to no output: use it to check registers, byte order and JSON paths. It connects to the
 devices, so stop a running instance first if a device is on a serial port or accepts
 only one client. Exit 0 if every point was read, 1 if not.
@@ -131,7 +132,8 @@ outputs:
 
 ### How data flows
 
-- Every **device** is polled at once on startup, then every `poll_interval`. Each poll
+- Every Modbus and HTTP **device** is polled at once on startup, then every `poll_interval`.
+  An MQTT device sends on its own. Each poll
   is stamped with the time the device answered, in UTC: Modbus `direct` mode stamps every
   point with the time of its own read; Modbus `range` mode (last chunk) and HTTP (the
   response) stamp all points of a poll with one time.
@@ -153,6 +155,7 @@ outputs:
 | Type | Notes |
 |---|---|
 | `modbus` | `tcp://host:port`, `rtu:///dev/ttyUSB0` or `rtuovertcp://host:port` (RTU frames through a TCP gateway; its devices share one connection, like a serial port). `shared_connection: true` makes `tcp://` devices with the same address share one connection, for gateways that accept a single client. `register_mode` (required): **direct** reads each point on its own (a failing point is skipped); **range** reads the register `ranges` (`"start-end"`) and decodes all points from them (a failing range skips the whole poll). Types `int16`, `uint16`, `int32`, `uint32`, `float32`, `int64`, `uint64`, `float64`, `bool`, `string`; numbers: value = raw × `scale` + `offset`. `byte_order` `ABCD` (default), `CDAB`, `BADC` or `DCBA`, per device and per point. One data table per device: `function_code` 1 coils, 2 discrete inputs (both `bool`), 3 holding (default), 4 input registers. Several devices may share one serial port, see [below](#several-devices-on-one-serial-port). |
+| `mqtt` | Subscribes to the topics of an MQTT v5 broker (Zigbee2MQTT, Tasmota, Shelly, ...): `address`, `topic` (default of the points, each may set its own; no `+` or `#`), optional `username`, `password`, `insecure`. No `poll_interval` or `timeout`. Every message is one reading: a point takes the value at its `json_path`, or the whole payload without one, converted with `type` like HTTP. Retained messages are skipped (they are old values). A point must not read the topic an MQTT output of the same broker publishes it to. |
 | `http` | GET or POST with optional headers and body. `response_type: json` extracts values with [gjson paths](https://github.com/tidwall/gjson/blob/master/SYNTAX.md); `text` delivers the whole body (trimmed) as one value: a string, or converted with `type` like a JSON value. Text from a device is cleaned (at most 64 KiB, no control characters). A path that is missing or `null` skips the point (no fake `0`). |
 
 ### Several devices on one serial port

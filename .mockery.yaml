@@ -18,6 +18,10 @@ packages:
   github.com/dombyte/datalogger/internal/datasource/http:
     interfaces:
       Client:
+  github.com/dombyte/datalogger/internal/datasource/mqtt:
+    interfaces:
+      Dialer:
+      Session:
   github.com/dombyte/datalogger/internal/datasource:
     interfaces:
       DeviceReader:

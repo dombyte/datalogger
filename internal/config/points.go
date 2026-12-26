@@ -52,12 +52,61 @@ func (d *Device) validatePoints() error {
 	}
 	switch d.Type {
 	case "modbus":
-		return validateModbusPoints(d.Points)
+		return errors.Join(rejectTopics(d.Points), validateModbusPoints(d.Points))
 	case "http":
-		return validateHTTPPoints(d.Points, d.HTTP.ResponseType)
+		return errors.Join(rejectTopics(d.Points),
+			validateHTTPPoints(d.Points, d.HTTP.ResponseType))
+	case "mqtt":
+		return validateMQTTPoints(d.Points)
 	default:
 		return nil
 	}
+}
+
+// rejectTopics rejects topic on the points of a polled device, which would ignore it.
+func rejectTopics(points []Point) error {
+	for i, p := range points {
+		if p.Topic != "" {
+			return fmt.Errorf("points[%d] %s: topic is an MQTT setting", i, p.Name)
+		}
+	}
+	return nil
+}
+
+// validateMQTTPoints checks the topic, the type and that no Modbus setting is used.
+func validateMQTTPoints(points []Point) error {
+	for i, p := range points {
+		if err := validateMQTTPoint(p); err != nil {
+			return fmt.Errorf("points[%d] %s: %w", i, p.Name, err)
+		}
+	}
+	return nil
+}
+
+// validateMQTTPoint checks one point of an MQTT device.
+func validateMQTTPoint(p Point) error {
+	switch {
+	case p.Topic == "":
+		return errors.New("topic required, on the point or the mqtt block")
+	case strings.ContainsAny(p.Topic, mqttWildcards):
+		return fmt.Errorf("topic %q must not contain + or #", p.Topic)
+	case strings.HasPrefix(p.Topic, "$share/"):
+		return fmt.Errorf("topic %q: shared subscriptions are not supported", p.Topic)
+	}
+	return validateValueSettings(p)
+}
+
+// validateValueSettings checks the settings of a value taken from a payload: a known
+// type and no Modbus settings, which would be ignored silently.
+func validateValueSettings(p Point) error {
+	if !slices.Contains(httpTypes(), p.Type) {
+		return fmt.Errorf("type must be float32, float64, int16, int32, int64, uint16, "+
+			"uint32, uint64, bool or string, got %q", p.Type)
+	}
+	if p.Register != 0 || p.Count != 0 || p.FunctionCode != 0 || p.ByteOrder != "" {
+		return errors.New("register, count, function_code and byte_order are Modbus settings")
+	}
+	return nil
 }
 
 // validateModbusPoints checks each point and that all points use one register type.
@@ -95,7 +144,7 @@ func validateTable(points []Point, functionCode uint8) error {
 // byte order.
 func validateModbusPoint(p Point) error {
 	if p.JSONPath != "" {
-		return errors.New("json_path is an HTTP setting")
+		return errors.New("json_path is an HTTP and MQTT setting")
 	}
 	need, ok := modbusRegisterCount(p.Type)
 	if !ok {
@@ -165,7 +214,7 @@ func modbusRegisterCount(dataType string) (uint16, bool) {
 	}
 }
 
-// httpTypes are the point types of an HTTP device: the value is converted to it.
+// httpTypes are the point types of an HTTP or MQTT device: the value is converted to it.
 func httpTypes() []string {
 	return []string{
 		"", "float32", "float64", "int16", "int32", "int64",
@@ -186,12 +235,8 @@ func validateHTTPPoints(points []Point, responseType string) error {
 
 // validateHTTPPoint checks one point of an HTTP device.
 func validateHTTPPoint(p Point, responseType string) error {
-	if !slices.Contains(httpTypes(), p.Type) {
-		return fmt.Errorf("type must be float32, float64, int16, int32, int64, uint16, "+
-			"uint32, uint64, bool or string, got %q", p.Type)
-	}
-	if p.Register != 0 || p.Count != 0 || p.FunctionCode != 0 || p.ByteOrder != "" {
-		return errors.New("register, count, function_code and byte_order are Modbus settings")
+	if err := validateValueSettings(p); err != nil {
+		return err
 	}
 	return validateHTTPSource(p, responseType)
 }

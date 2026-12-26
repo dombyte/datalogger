@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"crypto/rand"
 	"errors"
 	"fmt"
 	"maps"
@@ -16,6 +17,9 @@ import (
 	"github.com/dombyte/datalogger/internal/datasource"
 	"github.com/dombyte/datalogger/internal/datasource/http"
 	"github.com/dombyte/datalogger/internal/datasource/modbus"
+	mqttsource "github.com/dombyte/datalogger/internal/datasource/mqtt"
+	"github.com/dombyte/datalogger/internal/datasource/payload"
+	"github.com/dombyte/datalogger/internal/mqttconn"
 	"github.com/dombyte/datalogger/internal/output"
 	"github.com/dombyte/datalogger/internal/output/api"
 	"github.com/dombyte/datalogger/internal/output/csv"
@@ -42,6 +46,9 @@ const (
 	// at least minExpireAfter, so a slow or failed poll does not make it flicker.
 	expirePolls    = 3
 	minExpireAfter = time.Minute
+
+	// clientIDSuffixLen is the length of the random part of an MQTT device's client ID.
+	clientIDSuffixLen = 8
 )
 
 // rtuFrames reports whether a Modbus address carries RTU frames (a serial port or an
@@ -203,6 +210,8 @@ func createReader(
 		return createModbusReader(d, buses[d.Name], log, clk, report)
 	case "http":
 		return createHTTPReader(d, log, clk, report)
+	case "mqtt":
+		return createMQTTReader(d, log, clk, report)
 	default:
 		return nil, fmt.Errorf("unknown device type %q", d.Type)
 	}
@@ -323,6 +332,45 @@ func createHTTPReader(
 	})
 }
 
+// createMQTTReader maps a device config onto an MQTT reader and its dialer. The client
+// ID is random: a second connection with the same ID (-once next to the service) would
+// disconnect the first.
+func createMQTTReader(
+	d config.Device,
+	log zerolog.Logger,
+	clk clock.Clock,
+	report func(error),
+) (datasource.DeviceReader, error) {
+	m := d.MQTT
+	dialer, err := mqttsource.NewDialer(mqttconn.Settings{
+		Address:  m.Address,
+		ClientID: "datalogger-" + strings.ToLower(rand.Text()[:clientIDSuffixLen]),
+		Username: m.Username,
+		Password: m.Password,
+		Insecure: m.Insecure,
+	})
+	if err != nil {
+		return nil, err
+	}
+	points := make([]mqttsource.Point, len(d.Points))
+	for i, p := range d.Points {
+		points[i] = mqttsource.Point{
+			Point: payload.Point{
+				Name: p.Name, JSONPath: p.JSONPath, Type: p.Type,
+				Scale: p.Scale, Offset: p.Offset, Unit: p.Unit,
+			},
+			Topic: p.Topic,
+		}
+	}
+	return mqttsource.New(mqttsource.Deps{
+		Settings: mqttsource.Settings{Name: d.Name, Points: points},
+		Dialer:   dialer,
+		Clock:    clk,
+		Log:      log,
+		Report:   report,
+	})
+}
+
 // createInfluxDBWriter maps an output config onto an InfluxDB writer and its client.
 func createInfluxDBWriter(
 	o config.Output,
@@ -395,6 +443,9 @@ func createMQTTWriter(
 func expireAfter(devices []config.Device) map[string]time.Duration {
 	out := make(map[string]time.Duration, len(devices))
 	for _, d := range devices {
+		if d.Type == "mqtt" {
+			continue // its messages have no interval
+		}
 		out[d.Name] = max(expirePolls*d.PollInterval+d.Timeout, minExpireAfter)
 	}
 	return out

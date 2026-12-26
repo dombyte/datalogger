@@ -66,3 +66,28 @@ outputs:
 		})
 	}
 }
+
+// -once reports a Modbus device that cannot be reached.
+func TestOnceReportsAnUnreachableModbusDevice(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(`
+devices:
+  - name: inverter
+    type: modbus
+    poll_interval: 1h
+    modbus: {address: "tcp://127.0.0.1:1", slave_id: 1, register_mode: direct}
+    points: [{name: power, type: uint16}]
+outputs:
+  - name: api
+    type: api
+    devices: [inverter]
+    api: {listen: "127.0.0.1:0"}
+`), 0o600))
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"datalogger", "-config", path, "-once"}, &stdout, &stderr)
+
+	assert.Equal(t, 1, code, stderr.String())
+	assert.Regexp(t, `inverter\s+error: connect`, stdout.String())
+}

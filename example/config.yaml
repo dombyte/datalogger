@@ -27,10 +27,10 @@ lookups:
 
 # =====================================================================================
 # Devices: where data is read from. Every device needs a unique name and at least one
-# point. type is "modbus" or "http"; the settings of that type go in a block of the same
-# name (modbus: or http:).
+# point. type is "modbus", "http" or "mqtt"; the settings of that type go in a block of
+# the same name (modbus:, http: or mqtt:).
 #
-# Common device options:
+# Device options of modbus and http (mqtt devices are not polled and reject them):
 #   poll_interval  how often the device is polled (required, > 0); the first poll
 #                  runs at startup
 #   timeout        maximum time to wait for one response
@@ -232,6 +232,30 @@ devices:
         type: float64
         unit: "kW"
 
+  # ----- MQTT input --------------------------------------------------------------------
+  # Reads values from the topics of an MQTT v5 broker (Zigbee2MQTT, Tasmota, Shelly, ...).
+  # Every message is one reading of the points of its topic, stamped with the time it
+  # arrived; an expr sees only the points of the same message. Retained messages are
+  # skipped: they are old values, so a point has none until its topic is published again.
+  - name: livingroom
+    type: mqtt
+    mqtt:
+      address: "tcp://mqtt.example.com:1883" # schemes as for the MQTT output
+      topic: "zigbee2mqtt/livingroom" # topic of the points without their own; no + or #
+      username: "<user>"
+      password: "<password>"
+      insecure: false
+    # Point options (MQTT): topic, json_path (without one the whole payload is the
+    # value), type, scale, offset, unit and expr, as for HTTP.
+    points:
+      - name: temperature
+        json_path: "temperature"
+        unit: "C"
+      - name: plug_power
+        topic: "tele/plug/power"
+        type: float64
+        unit: "W"
+
 # =====================================================================================
 # Outputs: where data is written to. type is "influxdb", "mqtt", "csv", "api" or
 # "webhook"; the settings of that type go in a block of the same name (influxdb:, mqtt:,
@@ -335,6 +359,7 @@ outputs:
       - sensor_rtu
       - energy_meter
       - cloud_api
+      - livingroom
 
   # ----- HTTP API (latest values) ------------------------------------------------------
   # Read-only JSON API with the latest value of every point and its age in milliseconds:

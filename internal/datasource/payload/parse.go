@@ -67,7 +67,7 @@ func (p *Parser) Check(body []byte) ([]byte, error) {
 	}
 	for _, doc := range docs {
 		if !gjson.ValidBytes(doc) {
-			return nil, errors.New("response is not valid JSON")
+			return nil, errors.New("body is not valid JSON")
 		}
 	}
 	return body, nil
