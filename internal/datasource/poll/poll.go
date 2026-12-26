@@ -18,8 +18,8 @@ const (
 	maxBackoff     = 30 * time.Second
 	backoffFactor  = 2
 
-	// errorAfterFailures is the number of failed polls in a row from which a failure is
-	// logged at error; single failures that the next poll recovers from are warnings.
+	// errorAfterFailures is the failed poll in a row that is logged at error; the ones
+	// before it, which the next poll may recover from, are warnings.
 	errorAfterFailures = 3
 )
 
@@ -96,18 +96,21 @@ func (l *Loop) pollOnce(ctx context.Context, data chan<- []datasource.DataPoint)
 	}
 }
 
-// failed grows the backoff and logs the error: a warning until errorAfterFailures polls
-// failed in a row.
+// failed grows the backoff and logs the error: warnings, then one error at
+// errorAfterFailures; a device that stays away is logged at debug until it is back.
 func (l *Loop) failed(err error) {
 	l.failCount++
 	l.backoff = min(max(l.backoff*backoffFactor, initialBackoff), maxBackoff)
 
-	level := zerolog.WarnLevel
-	if l.failCount >= errorAfterFailures {
-		level = zerolog.ErrorLevel
+	level, msg := zerolog.WarnLevel, "Poll failed"
+	switch {
+	case l.failCount == errorAfterFailures:
+		level, msg = zerolog.ErrorLevel, "Poll keeps failing, further failures are logged at debug"
+	case l.failCount > errorAfterFailures:
+		level = zerolog.DebugLevel
 	}
 	l.Log.WithLevel(level).Err(err).Int("failure_count", l.failCount).
-		Stringer("retry_in", l.backoff).Msg("Poll failed")
+		Stringer("retry_in", l.backoff).Msg(msg)
 	l.Failed(err)
 }
 

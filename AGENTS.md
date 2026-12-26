@@ -214,9 +214,10 @@ DeviceReader.Start ──data channel (unbuffered, one []DataPoint per poll)─�
   and Modbus exceptions keep a TCP connection (three timeouts in a row redial it); a serial port is reopened after a timeout
   (section 7); HTTP closes idle connections on every transport error (`net.Error`)
   and truncated bodies (status and parse errors do not). A reader never stops because of
-  read errors. A failed poll is logged once, with `failure_count` and the backoff
-  (`retry_in`): as a warning, from the third failure in a row as an error; the first
-  successful poll after it logs the recovery at info (`failures`, `points`).
+  read errors. A failed poll is logged with `failure_count` and the backoff
+  (`retry_in`): the first two in a row as warnings, the third as one error, further ones
+  at debug, so a device that is off does not fill the log; the first successful poll
+  after it logs the recovery at info (`failures`, `points`).
 - Write errors are handled inside the writer (InfluxDB and webhook: transient errors are
   retried until the batch is written, other errors drop it; MQTT/CSV: log and continue
   with the next point).
