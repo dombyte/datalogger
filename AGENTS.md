@@ -79,7 +79,7 @@ internal/clock/          Clock interface (Now, tickers, After) + Sleep; clocktes
 internal/status/         status snapshot, health rule, Unix socket server and client
 internal/spool/          store and forward of an output: polls on disk while it is down
 internal/datasource/     DataPoint type, DeviceReader interface
-  poll/                  poll loop of the readers: send, backoff, failure log
+  poll/                  poll loop of the readers: send, backoff, failure log (Failures)
   payload/               points from what a device sends: JSON (gjson) or text
   modbus/                Modbus TCP/RTU reader: direct + range mode, chunking, reconnect;
                          Bus: one connection (TCP device or shared serial port)
