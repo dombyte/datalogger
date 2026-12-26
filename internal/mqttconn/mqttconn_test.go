@@ -2,8 +2,10 @@ package mqttconn
 
 import (
 	"context"
+	"crypto/tls"
 	"io"
 	"net"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/eclipse/paho.golang/packets"
@@ -56,13 +58,11 @@ func TestConnectFailsWhenNothingListens(t *testing.T) {
 	assert.ErrorContains(t, err, "dial")
 }
 
-// The size limit reaches the broker in CONNECT.
-func TestConnectSendsMaximumPacketSize(t *testing.T) {
-	t.Parallel()
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
-	require.NoError(t, err)
+// fakeBroker answers one CONNECT on listener with reason and returns what it received.
+func fakeBroker(t *testing.T, listener net.Listener, reason byte) <-chan *packets.Connect {
+	t.Helper()
 	t.Cleanup(func() { _ = listener.Close() })
-	got := make(chan *packets.Properties, 1)
+	got := make(chan *packets.Connect, 1)
 	go func() {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -73,19 +73,80 @@ func TestConnectSendsMaximumPacketSize(t *testing.T) {
 		if err != nil {
 			return
 		}
-		got <- cp.Content.(*packets.Connect).Properties
-		_, _ = (&packets.Connack{}).WriteTo(conn)
+		got <- cp.Content.(*packets.Connect)
+		_, _ = (&packets.Connack{ReasonCode: reason}).WriteTo(conn)
 		// Until the client hangs up: a keep-alive ping may come before its DISCONNECT.
 		_, _ = io.Copy(io.Discard, conn)
 	}()
+	return got
+}
+
+// The size limit reaches the broker in CONNECT.
+func TestConnectSendsMaximumPacketSize(t *testing.T) {
+	t.Parallel()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	got := fakeBroker(t, listener, 0)
 	b, err := New(Settings{Address: listener.Addr().String(), MaxPacketSize: 1024})
 	require.NoError(t, err)
 
 	client, err := b.Connect(context.Background(), paho.ClientConfig{}, nil)
 	require.NoError(t, err)
-	properties := <-got
+	properties := (<-got).Properties
 	require.NotNil(t, properties.MaximumPacketSize)
 	assert.Equal(t, uint32(1024), *properties.MaximumPacketSize)
 	assert.Nil(t, properties.RequestProblemInfo, "left at the default")
 	require.NoError(t, client.Disconnect(&paho.Disconnect{}))
+}
+
+// tlsListener listens with the self-signed certificate of httptest.
+func tlsListener(t *testing.T) net.Listener {
+	t.Helper()
+	server := httptest.NewTLSServer(nil)
+	t.Cleanup(server.Close)
+	listener, err := tls.Listen("tcp", "127.0.0.1:0", server.TLS.Clone())
+	require.NoError(t, err)
+	return listener
+}
+
+func TestConnectWithTLSAndLogin(t *testing.T) {
+	t.Parallel()
+	listener := tlsListener(t)
+	got := fakeBroker(t, listener, 0)
+	b, err := New(Settings{
+		Address: "mqtts://" + listener.Addr().String(), Insecure: true,
+		Username: "user", Password: "example",
+	})
+	require.NoError(t, err)
+
+	client, err := b.Connect(context.Background(), paho.ClientConfig{}, nil)
+	require.NoError(t, err)
+	connect := <-got
+	assert.Equal(t, "user", connect.Username)
+	assert.Equal(t, "example", string(connect.Password))
+	require.NoError(t, client.Disconnect(&paho.Disconnect{}))
+}
+
+func TestConnectRejectsAnUnknownCertificate(t *testing.T) {
+	t.Parallel()
+	listener := tlsListener(t)
+	fakeBroker(t, listener, 0)
+	b, err := New(Settings{Address: "mqtts://" + listener.Addr().String()})
+	require.NoError(t, err)
+
+	_, err = b.Connect(context.Background(), paho.ClientConfig{}, nil)
+	assert.ErrorContains(t, err, "tls handshake")
+}
+
+func TestConnectReportsARefusal(t *testing.T) {
+	t.Parallel()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	const notAuthorized = 0x87
+	fakeBroker(t, listener, notAuthorized)
+	b, err := New(Settings{Address: listener.Addr().String()})
+	require.NoError(t, err)
+
+	_, err = b.Connect(context.Background(), paho.ClientConfig{}, nil)
+	assert.ErrorContains(t, err, "connect:")
 }
