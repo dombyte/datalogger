@@ -237,3 +237,31 @@ func TestFailedWriteDrops(t *testing.T) {
 	_, err = encodePoll([]datasource.DataPoint{{Value: struct{}{}}})
 	assert.Error(t, err)
 }
+
+// Regression: the part already handed over still counted against the size limit, so a
+// full spool dropped every new poll until the whole backlog was replayed.
+func TestReplayMakesRoomForNewPolls(t *testing.T) {
+	t.Parallel()
+	line, err := encodePoll(poll(1))
+	require.NoError(t, err)
+	path := filepath.Join(t.TempDir(), "db.spool")
+	h := startSpool(t, path, int64(4*len(line)), 0)
+	for n := 1; n <= 4; n++ {
+		h.in <- poll(n) // full
+	}
+	assert.InDelta(t, 1.0, value(t, <-h.out), 0)
+	assert.InDelta(t, 2.0, value(t, <-h.out), 0)
+	h.in <- poll(5)
+	h.in <- poll(6)
+	for n := 3; n <= 6; n++ {
+		select {
+		case p := <-h.out:
+			assert.InDelta(t, float64(n), value(t, p), 0, "in order, none dropped")
+		case <-time.After(time.Second):
+			t.Fatalf("poll %d was dropped", n)
+		}
+	}
+	h.stop()
+	assert.NotContains(t, h.logs.String(), "dropping")
+	assert.NoFileExists(t, path+".tmp")
+}
