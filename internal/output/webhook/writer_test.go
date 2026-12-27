@@ -49,8 +49,18 @@ type request struct {
 	raw    string
 }
 
-// newHarness starts a writer with the queued polls already in its input.
+// newHarness starts a writer with the queued polls already in its input, which it
+// does not answer: the mock fails on any request the test does not expect.
 func newHarness(t *testing.T, s webhook.Settings, queued ...[]datasource.DataPoint) *harness {
+	t.Helper()
+	return newAnsweringHarness(t, s, nil, queued...)
+}
+
+// newAnsweringHarness is newHarness with the answers set before the writer starts: it
+// may send the queued polls before the test goes on.
+func newAnsweringHarness(
+	t *testing.T, s webhook.Settings, answers []any, queued ...[]datasource.DataPoint,
+) *harness {
 	t.Helper()
 	h := &harness{
 		t:        t,
@@ -74,6 +84,7 @@ func newHarness(t *testing.T, s webhook.Settings, queued ...[]datasource.DataPoi
 	for _, poll := range queued {
 		h.input <- poll
 	}
+	h.expect(answers...)
 	h.done = w.Start(ctx, h.input)
 	return h
 }
@@ -259,9 +270,8 @@ func TestSendsJSONContentTypeAndPUT(t *testing.T) {
 // Polls that queue up behind a slow endpoint go out in one request.
 func TestCombinesQueuedPolls(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, webhook.Settings{},
+	h := newAnsweringHarness(t, webhook.Settings{}, []any{http.StatusOK},
 		[]datasource.DataPoint{point("a", 1.0)}, []datasource.DataPoint{point("b", 2.0)})
-	h.expect(http.StatusOK)
 	h.stop()
 
 	assert.Equal(t, []string{"a", "b"}, names(h.request()))
@@ -390,10 +400,9 @@ func TestDoesNotRetryClientErrors(t *testing.T) {
 // A value JSON cannot encode is skipped; the other points of the request are sent.
 func TestSkipsValuesJSONCannotEncode(t *testing.T) {
 	t.Parallel()
-	h := newHarness(t, webhook.Settings{},
+	h := newAnsweringHarness(t, webhook.Settings{}, []any{http.StatusOK},
 		[]datasource.DataPoint{point("odd", make(chan int))},
 		[]datasource.DataPoint{point("next", 2.0)})
-	h.expect(http.StatusOK)
 	h.stop()
 
 	assert.Equal(t, []string{"next"}, names(h.request()))
