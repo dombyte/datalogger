@@ -59,8 +59,8 @@ nfpms:
     homepage: https://github.com/dombyte/datalogger
     maintainer: Dominik <dom@ixsrv.de>
     description: >-
-      Polls Modbus and HTTP devices and forwards the readings to InfluxDB, MQTT, CSV files,
-      an HTTP API and webhooks.
+      Reads Modbus, HTTP and MQTT devices and forwards the readings to InfluxDB, MQTT, CSV
+      files, an HTTP API and webhooks.
     license: MIT
     section: misc
     bindir: /usr/bin
@@ -174,7 +174,7 @@ dockers_v2:
     labels: &oci
       org.opencontainers.image.title: Datalogger
       org.opencontainers.image.description: >-
-        Polls Modbus and HTTP devices and writes the values to CSV, InfluxDB and MQTT
+        Reads Modbus, HTTP and MQTT devices and forwards the readings to other services
       org.opencontainers.image.url: https://github.com/dombyte/datalogger
       org.opencontainers.image.documentation: https://github.com/dombyte/datalogger#readme
       org.opencontainers.image.source: https://github.com/dombyte/datalogger
