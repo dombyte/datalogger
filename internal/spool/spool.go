@@ -34,6 +34,9 @@ const (
 
 	// offsetSuffix names the file with the read position, next to the spool file.
 	offsetSuffix = ".offset"
+
+	// compactShare: a full file is rewritten once 1/compactShare of it was handed over.
+	compactShare = 4
 )
 
 // ErrMissingDependency is returned by New when a required dependency is missing.
@@ -261,8 +264,8 @@ func (s *Spool) accept(points []datasource.DataPoint, out chan<- []datasource.Da
 // the poll is dropped, warned about once until the spool takes polls again.
 func (s *Spool) append(points []datasource.DataPoint) {
 	line, err := encodePoll(points)
-	if err == nil && s.size+int64(len(line)) > s.settings.MaxBytes {
-		err = fmt.Errorf("spool full (%d bytes)", s.settings.MaxBytes)
+	if err == nil {
+		err = s.makeRoom(int64(len(line)))
 	}
 	if err == nil {
 		_, err = s.file.Write(line)
@@ -278,6 +281,52 @@ func (s *Spool) append(points []datasource.DataPoint) {
 	s.recovered()
 	s.size += int64(len(line))
 	s.backlog.Add(1)
+}
+
+// makeRoom reports whether n more bytes fit, after removing what was handed over if
+// they do not. Only from a quarter of MaxBytes on: every removal copies the rest.
+func (s *Spool) makeRoom(n int64) error {
+	if s.size+n > s.settings.MaxBytes && s.offset >= max(s.settings.MaxBytes/compactShare, 1) {
+		if err := s.compact(); err != nil {
+			return fmt.Errorf("compact: %w", err)
+		}
+	}
+	if s.size+n > s.settings.MaxBytes {
+		return fmt.Errorf("spool full (%d bytes)", s.settings.MaxBytes)
+	}
+	return nil
+}
+
+// compact replaces the file by its part behind the read position. The saved position is
+// removed first: after a crash in between, polls are sent again rather than skipped.
+func (s *Spool) compact() error {
+	tmp := s.settings.Path + ".tmp"
+	rest := io.NewSectionReader(s.read, s.offset, s.size-s.offset)
+	if err := writeFile(tmp, rest); err != nil {
+		return err
+	}
+	err := os.Remove(s.settings.Path + offsetSuffix)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("remove position: %w", err)
+	}
+	if err := os.Rename(tmp, s.settings.Path); err != nil {
+		return err
+	}
+	s.head = nil // loaded again from the new file
+	if err := s.closeFiles(); err != nil {
+		s.logger.Debug().Err(err).Msg("Closing the replaced spool file")
+	}
+	return s.open()
+}
+
+// writeFile writes the content of r to a new file at path.
+func writeFile(path string, r io.Reader) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, filePerm)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, r)
+	return errors.Join(err, f.Close())
 }
 
 // recovered logs at info when a poll is taken after polls were dropped.

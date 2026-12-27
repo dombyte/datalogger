@@ -563,6 +563,9 @@ deadline (drain or hard).
   delivery is at least once (after a crash up to a second of polls is sent again). A
   line cut short by a crash is removed at startup, a line that cannot be decoded is
   skipped (warned). Once everything was handed over the file is emptied.
+- When the file is full and at least a quarter of it was handed over, the rest is
+  rewritten without that part (`<file>.tmp`, then renamed; the saved position is removed
+  first), so new polls fit while an outage is replayed.
 - `max_size_mb` (default 100) bounds the file; a poll that does not fit, or cannot be
   written, is dropped (warned once, info with the count when the spool takes polls
   again). The status reports the polls on disk as `spooled`.
