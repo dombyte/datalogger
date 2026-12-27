@@ -438,6 +438,22 @@ func validateModbusAddress(address string) error {
 	}) {
 		return fmt.Errorf("address %q must start with tcp://, rtu:// or rtuovertcp://", address)
 	}
+	return validateModbusTarget(address)
+}
+
+// validateModbusTarget checks that the address names what to open: the library takes
+// anything and fails at every poll.
+func validateModbusTarget(address string) error {
+	if port, ok := strings.CutPrefix(address, rtuScheme); ok {
+		if port == "" {
+			return fmt.Errorf("address %q names no serial port", address)
+		}
+		return nil
+	}
+	_, target, _ := strings.Cut(address, "://")
+	if host, port, err := net.SplitHostPort(target); err != nil || host == "" || port == "" {
+		return fmt.Errorf("address %q needs a host and a port", address)
+	}
 	return nil
 }
 

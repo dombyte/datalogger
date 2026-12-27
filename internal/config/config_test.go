@@ -1794,3 +1794,23 @@ func TestInfluxDBAddressNeedsSchemeAndHost(t *testing.T) {
 		assert.Equal(t, valid, err == nil, address)
 	}
 }
+
+// Regression: an address without a host or port passed and never connected.
+func TestModbusAddressNamesATarget(t *testing.T) {
+	t.Parallel()
+	for address, want := range map[string]string{
+		"tcp://plc": "tcp://plc:502", "tcp://[::1]": "tcp://[::1]:502",
+		"tcp://plc:1502": "tcp://plc:1502", "rtuovertcp://gw:4001": "rtuovertcp://gw:4001",
+		"rtu:///dev/ttyUSB0": "rtu:///dev/ttyUSB0",
+		"tcp://":             "", "tcp://:502": "", "rtuovertcp://gw": "", "rtu://": "",
+	} {
+		m := &ModbusConfig{Address: address}
+		m.applyDefaults()
+		if err := validateModbusAddress(m.Address); want == "" {
+			assert.Error(t, err, address)
+		} else {
+			assert.NoError(t, err, address)
+			assert.Equal(t, want, m.Address)
+		}
+	}
+}

@@ -272,7 +272,8 @@ deadline (drain or hard).
 ## 7. Behaviour Reference
 
 ### Modbus reader
-- Address URL: `tcp://host:port`, `rtu:///dev/ttyUSB0` (RTU: `speed`, `data_bits`,
+- Address URL: `tcp://host:port` (no port = 502; the other forms need their port or
+  path), `rtu:///dev/ttyUSB0` (RTU: `speed`, `data_bits`,
   `parity` N/E/O, `stop_bits`; `applyDefaults` fills in the library's defaults 19200,
   8, N and 2 stop bits without parity, 1 with parity) or `rtuovertcp://host:port` (RTU frames through a TCP
   gateway: handled like a serial port, one shared bus per address, reopened after a

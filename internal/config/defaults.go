@@ -2,6 +2,8 @@ package config
 
 import (
 	"crypto/rand"
+	"net"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -13,6 +15,9 @@ const (
 
 	// Serial defaults of the Modbus library, filled in so that devices that share a port
 	// compare equal whether they set them or not.
+	// modbusTCPPort is the registered port of Modbus TCP.
+	modbusTCPPort = "502"
+
 	defaultSpeed          = 19200
 	defaultDataBits       = 8
 	defaultParity         = "N"
@@ -49,8 +54,8 @@ func (d *Device) applyDefaults() {
 		d.Points[i].applyDefaults(d.Type)
 	}
 
-	if m := d.Modbus; m != nil && strings.HasPrefix(m.Address, rtuScheme) {
-		m.applySerialDefaults()
+	if d.Modbus != nil {
+		d.Modbus.applyDefaults()
 	}
 
 	if d.HTTP != nil {
@@ -97,6 +102,18 @@ func (h *HTTPConfig) applyDefaults() {
 	}
 	if h.ResponseType == "" {
 		h.ResponseType = defaultResponseType
+	}
+}
+
+// applyDefaults adds the Modbus TCP port to a tcp:// address without one and fills in
+// the serial settings of a port.
+func (m *ModbusConfig) applyDefaults() {
+	u, err := url.Parse(m.Address)
+	if err == nil && u.Scheme == "tcp" && u.Hostname() != "" && u.Port() == "" {
+		m.Address = "tcp://" + net.JoinHostPort(u.Hostname(), modbusTCPPort)
+	}
+	if strings.HasPrefix(m.Address, rtuScheme) {
+		m.applySerialDefaults()
 	}
 }
 
