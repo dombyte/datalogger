@@ -13,11 +13,11 @@ const (
 	defaultResponseType = "json"
 	defaultMQTTTopic    = "datalogger"
 
-	// Serial defaults of the Modbus library, filled in so that devices that share a port
-	// compare equal whether they set them or not.
 	// modbusTCPPort is the registered port of Modbus TCP.
 	modbusTCPPort = "502"
 
+	// Serial defaults of the Modbus library, filled in so that devices that share a port
+	// compare equal whether they set them or not.
 	defaultSpeed          = 19200
 	defaultDataBits       = 8
 	defaultParity         = "N"
