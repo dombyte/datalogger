@@ -1782,3 +1782,15 @@ func TestValidateMQTTLoop(t *testing.T) {
 	assert.NoError(t, cfg("tcp://a:1883", "plug").validateMQTTLoops())
 	assert.NoError(t, cfg("tcp://a:1883", own, "pv/power").validateMQTTLoops())
 }
+
+// Regression: an address without a scheme passed and every batch was lost.
+func TestInfluxDBAddressNeedsSchemeAndHost(t *testing.T) {
+	t.Parallel()
+	for address, valid := range map[string]bool{
+		"http://db:8181": true, "https://db": true,
+		"db:8181": false, "db": false, "ftp://db": false, "http://": false,
+	} {
+		err := (&InfluxdbConfig{Address: address, Token: "t", Database: "d"}).Validate()
+		assert.Equal(t, valid, err == nil, address)
+	}
+}

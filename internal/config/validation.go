@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/url"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -576,8 +577,8 @@ func (o *Output) validateTypeSettings() error {
 
 // Validate validates InfluxDB3 configuration.
 func (i *InfluxdbConfig) Validate() error {
-	if i.Address == "" {
-		return errors.New("address required")
+	if err := validateHTTPAddress(i.Address); err != nil {
+		return err
 	}
 	if i.Token == "" {
 		return errors.New("token required")
@@ -587,6 +588,19 @@ func (i *InfluxdbConfig) Validate() error {
 	}
 	if i.Timeout < 0 {
 		return errors.New("timeout must not be negative")
+	}
+	return nil
+}
+
+// validateHTTPAddress checks for an http(s) URL with a host: the InfluxDB client takes
+// anything and fails at the first write, which drops the batch.
+func validateHTTPAddress(address string) error {
+	if address == "" {
+		return errors.New("address required")
+	}
+	u, err := url.Parse(address)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return errors.New("address must be an http:// or https:// URL with a host")
 	}
 	return nil
 }
