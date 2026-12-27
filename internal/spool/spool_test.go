@@ -122,12 +122,12 @@ func TestBacklogSurvivesRestart(t *testing.T) {
 	<-h.done // not read from out: a free slot would let 3 through before the stop
 
 	next := startSpool(t, path, 1<<20, 4)
-	assert.Equal(t, int64(1), next.spool.Backlog())
 	assert.InDelta(t, 3.0, value(t, <-next.out), 0, "the poll left over, once")
 	next.in <- poll(4)
 	assert.InDelta(t, 4.0, value(t, <-next.out), 0)
 	next.stop()
 	assert.Contains(t, next.logs.String(), "Spool holds polls from the last run")
+	assert.Contains(t, next.logs.String(), `"polls":1`)
 }
 
 // A full spool drops new polls, warned once, and logs when it takes polls again.
