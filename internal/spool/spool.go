@@ -326,7 +326,10 @@ func writeFile(path string, r io.Reader) error {
 		return err
 	}
 	_, err = io.Copy(f, r)
-	return errors.Join(err, f.Close())
+	if err = errors.Join(err, f.Close()); err != nil {
+		return errors.Join(err, os.Remove(path)) // a partial copy would keep the disk full
+	}
+	return nil
 }
 
 // recovered logs at info when a poll is taken after polls were dropped.
