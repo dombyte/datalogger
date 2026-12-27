@@ -161,10 +161,10 @@ func TestRepairsAndSkipsDamagedLines(t *testing.T) {
 	require.NoError(t, os.WriteFile(path, content, 0o600))
 
 	h := startSpool(t, path, 1<<20, 4)
-	assert.Equal(t, int64(2), h.spool.Backlog(), "the cut line is gone")
 	assert.InDelta(t, 7.0, value(t, <-h.out), 0)
 	h.stop()
 	assert.Contains(t, h.logs.String(), "Skipping a poll the spool cannot decode")
+	assert.Contains(t, h.logs.String(), `"polls":2`, "the cut line is gone")
 }
 
 // A saved read position that is past the file (another file, a lost write) replays
