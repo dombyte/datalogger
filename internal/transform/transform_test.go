@@ -207,3 +207,17 @@ func TestUnsignedResultAndDynamicPointName(t *testing.T) {
 
 	assert.Equal(t, map[string]any{"faults": 3.0, "status": 3.0}, got, "both normalised to float64")
 }
+
+// A name that differs from its table only in case finds it.
+func TestLookupNamesIgnoreCase(t *testing.T) {
+	t.Parallel()
+	tr, err := New(Settings{
+		Device: "d", Points: []string{"s"},
+		Exprs:   map[string]string{"s": "lookups.stateNames[1]"},
+		Lookups: map[string]map[int]string{"statenames": {1: "Run"}},
+	}, zerolog.Nop())
+	require.NoError(t, err)
+	out := tr.Apply([]datasource.DataPoint{{PointName: "s", Value: 1.0}})
+	require.Len(t, out, 1)
+	assert.Equal(t, "Run", out[0].Value)
+}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/expr-lang/expr"
 	"github.com/expr-lang/expr/ast"
@@ -66,28 +67,35 @@ func New(s Settings, log zerolog.Logger) (*Transformer, error) {
 		}
 	}
 	for point, code := range s.Exprs {
-		program, err := compile(code, s.Points, s.Lookups)
+		program, aliases, err := compile(code, s.Points, s.Lookups)
 		if err != nil {
 			return nil, fmt.Errorf("%w: point %s: %w", ErrInvalidExpression, point, err)
 		}
 		t.programs[point] = program
+		// The config loader lowercases table names; expressions use them as written.
+		for used, table := range aliases {
+			t.lookups[used] = t.lookups[table]
+		}
 	}
 	return t, nil
 }
 
-// compile compiles code against env and checks the referenced points and lookups.
-func compile(code string, points []string, lookups map[string]map[int]string) (*vm.Program, error) {
+// compile compiles code against env and checks the referenced points and lookups. It
+// returns the table of every lookup name the expression uses.
+func compile(
+	code string, points []string, lookups map[string]map[int]string,
+) (*vm.Program, map[string]string, error) {
 	program, err := expr.Compile(code, expr.Env(env{}))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	check := &referenceCheck{points: points, lookups: lookups}
+	check := &referenceCheck{points: points, lookups: lookups, used: map[string]string{}}
 	node := program.Node()
 	ast.Walk(&node, check)
 	if check.err != nil {
-		return nil, check.err
+		return nil, nil, check.err
 	}
-	return program, nil
+	return program, check.used, nil
 }
 
 // referenceCheck finds `points.x` and `lookups.x` with an x that does not exist; expr
@@ -95,6 +103,7 @@ func compile(code string, points []string, lookups map[string]map[int]string) (*
 type referenceCheck struct {
 	points  []string
 	lookups map[string]map[int]string
+	used    map[string]string // lookup name in the expression → table
 	err     error
 }
 
@@ -109,10 +118,19 @@ func (c *referenceCheck) Visit(node *ast.Node) {
 			c.err = fmt.Errorf("unknown point %q", key)
 		}
 	case "lookups":
-		if _, found := c.lookups[key]; !found {
-			c.err = fmt.Errorf("unknown lookup %q", key)
+		c.lookup(key)
+	}
+}
+
+// lookup finds the table of a name, ignoring case.
+func (c *referenceCheck) lookup(name string) {
+	for table := range c.lookups {
+		if strings.EqualFold(table, name) {
+			c.used[name] = table
+			return
 		}
 	}
+	c.err = fmt.Errorf("unknown lookup %q", name)
 }
 
 // memberKey returns the variable and the key of a constant member access on a variable

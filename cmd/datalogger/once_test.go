@@ -91,3 +91,28 @@ outputs:
 	assert.Equal(t, 1, code, stderr.String())
 	assert.Regexp(t, `inverter\s+error: connect`, stdout.String())
 }
+
+// Regression: the config loader lowercases table names, so a lookup with a capital
+// letter was unknown to the expression that used it.
+func TestCheckAcceptsACamelCaseLookup(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	require.NoError(t, os.WriteFile(path, []byte(`
+lookups:
+  inverterStatus: {1: "Run"}
+devices:
+  - name: d
+    type: http
+    poll_interval: 1s
+    http: {address: "http://192.0.2.1", response_type: text}
+    points: [{name: s, expr: 'lookups.inverterStatus[1]'}]
+outputs:
+  - name: o
+    type: csv
+    devices: [d]
+    csv: {file_path: x.csv}
+`), 0o600))
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"datalogger", "-check", "-config", path}, &stdout, &stderr)
+	assert.Equal(t, 0, code, stderr.String())
+}
