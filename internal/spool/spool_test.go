@@ -265,3 +265,71 @@ func TestReplayMakesRoomForNewPolls(t *testing.T) {
 	assert.NotContains(t, h.logs.String(), "dropping")
 	assert.NoFileExists(t, path+".tmp")
 }
+
+// A line with a value, kind or time another version wrote is skipped, not delivered.
+func TestSkipsUndecodableValues(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "db.spool")
+	good, err := encodePoll(poll(7))
+	require.NoError(t, err)
+	bad := `[{"t":"yesterday","k":"f","v":"1"}]
+[{"t":"2026-11-13T12:00:00Z","k":"x","v":"1"}]
+[{"t":"2026-11-13T12:00:00Z","k":"i","v":"one"}]
+`
+	require.NoError(t, os.WriteFile(path, append([]byte(bad), good...), 0o600))
+	require.NoError(t, os.WriteFile(path+offsetSuffix, []byte("garbage"), 0o600))
+
+	h := startSpool(t, path, 1<<20, 4)
+	assert.InDelta(t, 7.0, value(t, <-h.out), 0)
+	h.stop()
+	assert.Equal(t, 3, bytes.Count(h.logs.Bytes(), []byte("cannot decode")))
+}
+
+// When the file cannot be rewritten, the new poll is dropped and the backlog is kept.
+func TestFailedCompactionKeepsTheBacklog(t *testing.T) {
+	t.Parallel()
+	line, err := encodePoll(poll(1))
+	require.NoError(t, err)
+	for name, block := range map[string]string{"copy": ".tmp", "position": offsetSuffix} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "db.spool")
+			var logs bytes.Buffer
+			s, err := New(Deps{
+				Settings: Settings{Path: path, MaxBytes: int64(2 * len(line))},
+				Clock:    clocktest.NewFake(start), Log: zerolog.New(&logs),
+			})
+			require.NoError(t, err)
+			defer s.close()
+			s.append(poll(1))
+			s.append(poll(2))
+			s.loadHead()
+			s.handedOver()
+			// A directory with a file in it can be neither written nor removed.
+			_ = os.Remove(path + block)
+			require.NoError(t, os.MkdirAll(filepath.Join(path+block, "x"), 0o750))
+
+			s.append(poll(3))
+
+			assert.Contains(t, logs.String(), "compact")
+			assert.Equal(t, int64(1), s.Backlog())
+			s.loadHead()
+			assert.InDelta(t, 2.0, value(t, s.head), 0)
+		})
+	}
+}
+
+// A path that cannot hold the spool fails the start.
+func TestNewFailsOnAnUnusablePath(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	for _, path := range []string{filepath.Join(file, "db.spool"), dir} {
+		_, err := New(Deps{
+			Settings: Settings{Path: path, MaxBytes: 1},
+			Clock:    clocktest.NewFake(start), Log: zerolog.Nop(),
+		})
+		assert.Error(t, err, path)
+	}
+}
