@@ -150,3 +150,11 @@ func TestConnectReportsARefusal(t *testing.T) {
 	_, err = b.Connect(context.Background(), paho.ClientConfig{}, nil)
 	assert.ErrorContains(t, err, "connect:")
 }
+
+// An address without a port dials the registered one.
+func TestHostPort(t *testing.T) {
+	t.Parallel()
+	broker, err := New(Settings{Address: "broker"})
+	require.NoError(t, err)
+	assert.Equal(t, "broker:1883", broker.HostPort())
+}

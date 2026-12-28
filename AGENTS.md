@@ -133,7 +133,7 @@ output/api        → clock, datasource
 output/webhook    → clock, datasource, output/retry, httpreq
 httpreq           → stdlib only
 mqttconn          → paho.golang
-config            → viper
+config            → mqttconn, viper
 status            → zerolog
 spool             → clock, datasource, zerolog
 clock, datasource → stdlib only
@@ -603,7 +603,8 @@ deadline (drain or hard).
   are not excluded (a table holds 500 columns, one of them `time`) and none named
   `time`; `poll_interval` > 0; `timeout` > 0 (Modbus and HTTP;
   an MQTT device rejects both and needs a `topic` without wildcards for every point, which
-  must not be where an MQTT output of the same `address` publishes that point);
+  must not lead back to itself through the MQTT outputs and devices of the same broker,
+  compared by the host and port dialled, without resolving names);
   Modbus `parity` is N, E or O; `ranges` are only allowed in range mode and each is
   `start-end` with registers 0–65535 and start ≤ end.
 - Every device and output has a `type` and the block of that type, named like it

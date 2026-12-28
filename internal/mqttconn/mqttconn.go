@@ -46,6 +46,9 @@ type Broker struct {
 	useTLS     bool
 }
 
+// HostPort returns the host:port that Connect dials.
+func (b *Broker) HostPort() string { return b.host }
+
 // New checks the address without connecting.
 func New(s Settings) (*Broker, error) {
 	address := s.Address

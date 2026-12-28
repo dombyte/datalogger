@@ -161,39 +161,6 @@ func (c *Config) validateOutputs(devices map[string]map[string]bool) error {
 	return errors.Join(c.validateCSVFiles(), c.validateMQTTLoops())
 }
 
-// validateMQTTLoops checks that no point of an MQTT device reads the topic an MQTT
-// output of the same broker publishes it to: every message would cause the next one.
-func (c *Config) validateMQTTLoops() error {
-	for _, d := range c.Devices {
-		if d.Type != "mqtt" {
-			continue
-		}
-		for _, o := range c.Outputs {
-			if err := o.validateNoLoop(d); err != nil {
-				return fmt.Errorf("output %s: %w", o.Name, err)
-			}
-		}
-	}
-	return nil
-}
-
-// validateNoLoop checks the points of the MQTT device d that the output publishes.
-func (o *Output) validateNoLoop(d Device) error {
-	if o.Type != "mqtt" || o.Mqtt.Address != d.MQTT.Address ||
-		!slices.Contains(o.Devices, d.Name) {
-		return nil
-	}
-	for _, p := range d.Points {
-		entry := d.Name + pathSeparator + p.Name
-		published := o.Mqtt.Topic + pathSeparator + entry
-		if p.Topic == published && !slices.Contains(o.ExcludePoints, entry) {
-			return fmt.Errorf("point %s reads %s, where this output publishes it (a loop)",
-				entry, published)
-		}
-	}
-	return nil
-}
-
 // validateCSVFiles checks that no two CSV outputs write the same file: both would
 // append to it, and each would rotate it under the other.
 func (c *Config) validateCSVFiles() error {

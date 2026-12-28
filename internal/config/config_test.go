@@ -1814,3 +1814,37 @@ func TestModbusAddressNamesATarget(t *testing.T) {
 		}
 	}
 }
+
+// Regression: another spelling of the broker's address hid a loop.
+func TestValidateMQTTLoopIgnoresSpelling(t *testing.T) {
+	t.Parallel()
+	for _, address := range []string{"a", "tcp://a", "mqtt://A:1883"} {
+		assert.Equal(t, brokerID("tcp://a:1883", false), brokerID(address, false), address)
+	}
+	assert.NotEqual(t, brokerID("a", false), brokerID("a", true), "TLS has another port")
+	assert.Equal(t, "ftp://a", brokerID("ftp://a", false))
+}
+
+// Regression: two devices that read what is published for each other passed.
+func TestValidateMQTTLoopThroughDevices(t *testing.T) {
+	t.Parallel()
+	device := func(name, topic string) Device {
+		return Device{
+			Name: name, Type: "mqtt", MQTT: &MQTTSource{Address: "a"},
+			Points: []Point{{Name: "p", Topic: topic}},
+		}
+	}
+	cfg := func(first string) *Config {
+		return &Config{
+			Devices: []Device{
+				device("x", first), device("y", "d/x/p"), device("z", "d/x/p"),
+			},
+			Outputs: []Output{{
+				Name: "out", Type: "mqtt", Devices: []string{"x", "y", "z"},
+				Mqtt: &MqttConfig{Address: "a", Topic: "d"},
+			}},
+		}
+	}
+	assert.ErrorContains(t, cfg("d/y/p").validateMQTTLoops(), "a loop")
+	assert.NoError(t, cfg("sensor").validateMQTTLoops(), "a chain ends")
+}
