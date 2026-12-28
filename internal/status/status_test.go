@@ -1,6 +1,8 @@
 package status_test
 
 import (
+	"bytes"
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -119,4 +121,37 @@ func TestListenRefusesASocketInUse(t *testing.T) {
 
 	_, err = status.Listen(path)
 	assert.ErrorContains(t, err, "in use")
+}
+
+// brokenListener hands out one connection that is already closed, then fails.
+type brokenListener struct {
+	net.Listener
+	conns []net.Conn
+}
+
+func (l *brokenListener) Accept() (net.Conn, error) {
+	if len(l.conns) == 0 {
+		return nil, errors.New("out of files")
+	}
+	conn := l.conns[0]
+	l.conns = l.conns[1:]
+	return conn, nil
+}
+
+func (l *brokenListener) Addr() net.Addr { return &net.UnixAddr{Name: "broken"} }
+
+// A client that went away costs only its answer; a failing socket is logged.
+func TestServeLogsFailures(t *testing.T) {
+	t.Parallel()
+	client, server := net.Pipe()
+	require.NoError(t, client.Close())
+	var logs bytes.Buffer
+	s := status.NewServer(&brokenListener{conns: []net.Conn{server}},
+		func() status.Snapshot { return status.Snapshot{} },
+		zerolog.New(zerolog.SyncWriter(&logs)))
+
+	s.Serve() // returns once the listener failed and the answer is done
+
+	assert.Contains(t, logs.String(), "Status client went away")
+	assert.Contains(t, logs.String(), "Status socket failed")
 }
